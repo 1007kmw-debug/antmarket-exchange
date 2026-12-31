@@ -21,6 +21,8 @@ import type {
   ChatMessageDto,
   MarketSnapshotPayload,
   MarketTickPayload,
+  PortfolioSnapshotPayload,
+  PortfolioUpdatePayload,
   PublicCoinSummaryDto,
   PublicFeedItemDto,
   PublicGlobalEventDto,
@@ -29,7 +31,8 @@ import type {
   PublicUpcomingCoinDto,
   RoomDelistedPayload,
   RoomRelistedPayload,
-  RoomSnapshotPayload
+  RoomSnapshotPayload,
+  ServerWsMessage
 } from '../worker/contract.ts'
 
 const MAX_FEED = 36
@@ -42,6 +45,51 @@ let syncSeq = 0
 function nextSyncId(prefix: string): string {
   syncSeq += 1
   return `sync-${prefix}-${syncSeq}`
+}
+
+export function isValidWalletDto(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  const w = value as Record<string, unknown>
+  return typeof w.cashBeans === 'number' && Number.isFinite(w.cashBeans) &&
+    typeof w.version === 'number' && Number.isFinite(w.version)
+}
+
+export function parsePortfolioSnapshot(msg: ServerWsMessage): PortfolioSnapshotPayload | null {
+  if (msg.type !== 'portfolio.snapshot') return null
+  const p = msg.payload
+  if (!p || !isValidWalletDto(p.wallet) || !Array.isArray(p.positions)) return null
+  return p
+}
+
+export function parsePortfolioUpdate(msg: ServerWsMessage): PortfolioUpdatePayload | null {
+  if (msg.type !== 'portfolio.update') return null
+  const p = msg.payload
+  if (!p || !isValidWalletDto(p.wallet) || !Array.isArray(p.positions) || typeof p.reason !== 'string') return null
+  return p
+}
+
+export function dispatchPortfolioWsMessage(
+  msg: ServerWsMessage,
+  callbacks: {
+    onPortfolioSnapshot?: (payload: PortfolioSnapshotPayload, serverTime: number) => void
+    onPortfolioUpdate?: (payload: PortfolioUpdatePayload, serverTime: number) => void
+  }
+): boolean {
+  const snapshot = parsePortfolioSnapshot(msg)
+  if (snapshot) {
+    callbacks.onPortfolioSnapshot?.(snapshot, msg.serverTime)
+    return true
+  }
+  const update = parsePortfolioUpdate(msg)
+  if (update) {
+    callbacks.onPortfolioUpdate?.(update, msg.serverTime)
+    return true
+  }
+  return false
+}
+
+export type MarketSyncOptions = {
+  serverAuthoritative?: boolean
 }
 
 export function formatChatTimeHHMM(createdAtMs: number): string {
@@ -259,8 +307,12 @@ function createEmptyRoomFromDto(
     sparkline: spark,
     rumor: dto.rumor,
     rugReason: dto.rugReason,
-    longPool: Math.max(0, Math.round(dto.riders * 100_000 * dto.longRatio)),
-    shortPool: Math.max(0, Math.round(dto.riders * 100_000 * dto.shortRatio)),
+    longPool: typeof dto.longPool === 'number' && Number.isFinite(dto.longPool)
+      ? dto.longPool
+      : Math.max(0, Math.round(dto.riders * 100_000 * dto.longRatio)),
+    shortPool: typeof dto.shortPool === 'number' && Number.isFinite(dto.shortPool)
+      ? dto.shortPool
+      : Math.max(0, Math.round(dto.riders * 100_000 * dto.shortRatio)),
     riders: dto.riders,
     sellPressure: 0,
     rugAtSec: 999_999,
@@ -307,9 +359,15 @@ function applyCoinSummary(
   existing.riders = dto.riders
   existing.longRatio = dto.longRatio
   existing.shortRatio = dto.shortRatio
-  const poolBase = Math.max(100_000, existing.longPool + existing.shortPool || dto.riders * 100_000)
-  existing.longPool = Math.round(poolBase * dto.longRatio)
-  existing.shortPool = Math.max(0, poolBase - existing.longPool)
+  if (typeof dto.longPool === 'number' && Number.isFinite(dto.longPool) &&
+      typeof dto.shortPool === 'number' && Number.isFinite(dto.shortPool)) {
+    existing.longPool = dto.longPool
+    existing.shortPool = dto.shortPool
+  } else {
+    const poolBase = Math.max(100_000, existing.longPool + existing.shortPool || dto.riders * 100_000)
+    existing.longPool = Math.round(poolBase * dto.longRatio)
+    existing.shortPool = Math.max(0, poolBase - existing.longPool)
+  }
   existing.lastTickDir = dto.lastTickDir
   existing.rumor = dto.rumor
   existing.rugReason = dto.rugReason
@@ -404,6 +462,18 @@ export function applyRoomSnapshot(
     room.status = payload.status
     room.phase = payload.phase
     room.roundNum = payload.roundNum
+    if (typeof payload.longPool === 'number' && Number.isFinite(payload.longPool)) {
+      room.longPool = payload.longPool
+    }
+    if (typeof payload.shortPool === 'number' && Number.isFinite(payload.shortPool)) {
+      room.shortPool = payload.shortPool
+    }
+    if (typeof payload.longRatio === 'number' && Number.isFinite(payload.longRatio)) {
+      room.longRatio = payload.longRatio
+    }
+    if (typeof payload.shortRatio === 'number' && Number.isFinite(payload.shortRatio)) {
+      room.shortRatio = payload.shortRatio
+    }
     room.candles = payload.candles.slice(-MAX_CANDLES).map(c => ({ ...c }))
     mergeFeedItems(
       room,
@@ -566,7 +636,8 @@ export function evaluateLocalPositionAtPrice(
 export function applyMarketTick(
   market: MarketState,
   payload: MarketTickPayload,
-  serverTimeMs: number
+  serverTimeMs: number,
+  options?: MarketSyncOptions
 ): SimEvent[] {
   const nextCoins = payload.coins.map(toCoinDef)
   const nextIds = new Set(nextCoins.map(c => c.id))
@@ -610,11 +681,13 @@ export function applyMarketTick(
     }
   }
 
-  // Evaluate local open positions across all active rooms against server-authoritative prices.
-  for (const dto of payload.coins) {
-    if (dto.status === 'active' && market.player.positions[dto.id]) {
-      const posEvents = evaluateLocalPositionAtPrice(market, dto.id, dto.price)
-      events.push(...posEvents)
+  // Evaluate local open positions only in offline/non-authoritative mode.
+  if (!options?.serverAuthoritative) {
+    for (const dto of payload.coins) {
+      if (dto.status === 'active' && market.player.positions[dto.id]) {
+        const posEvents = evaluateLocalPositionAtPrice(market, dto.id, dto.price)
+        events.push(...posEvents)
+      }
     }
   }
 
@@ -624,7 +697,8 @@ export function applyMarketTick(
 export function applyRoomDelisted(
   market: MarketState,
   payload: RoomDelistedPayload,
-  serverTimeMs: number
+  serverTimeMs: number,
+  options?: MarketSyncOptions
 ): SimEvent[] {
   const room = market.rooms[payload.coinId]
   const coin = COIN_BY_ID[payload.coinId]
@@ -638,11 +712,12 @@ export function applyRoomDelisted(
   const peakPrice = payload.peakPrice
   const peakMult = Math.max(lastTradingMult, peakPrice / base)
   const survivalSec = payload.survivalSec
+  const serverAuthoritative = !!options?.serverAuthoritative
 
-  // Settle open player position before finalizing room delisted state.
+  // Settle open player position locally only when NOT running in server-authoritative mode.
   const pos = market.player.positions[payload.coinId]
   const events: SimEvent[] = []
-  if (pos) {
+  if (pos && !serverAuthoritative) {
     room.participated = true
     if (pos.side === 'long' && pos.stopLossPrice != null) {
       const defensePrice = pos.stopLossPrice * 0.97
@@ -751,22 +826,24 @@ export function applyRoomDelisted(
   room.sparkline.push(0.01)
   if (room.sparkline.length > 28) room.sparkline.shift()
 
-  const receipt: Delisting['receipt'] = room.participated
-    ? {
-        pnl: room.playerPnl,
-        peakPrice,
-        drawdownPct: peakPrice > 0 ? Math.max(0, (1 - lastTradingPrice / peakPrice) * 100) : 0,
-        survivalSec,
-        defensePrice: room.defensePrice,
-        label: room.defensePrice != null
-          ? '손절 방어'
-          : room.playerEscaped
-            ? '탈출 성공'
-            : room.playerPnl >= 0
-              ? '동결 정산'
-              : '상폐 손실'
-      }
-    : null
+  const receipt: Delisting['receipt'] = serverAuthoritative
+    ? (room.settlement?.receipt ?? null)
+    : room.participated
+      ? {
+          pnl: room.playerPnl,
+          peakPrice,
+          drawdownPct: peakPrice > 0 ? Math.max(0, (1 - lastTradingPrice / peakPrice) * 100) : 0,
+          survivalSec,
+          defensePrice: room.defensePrice,
+          label: room.defensePrice != null
+            ? '손절 방어'
+            : room.playerEscaped
+              ? '탈출 성공'
+              : room.playerPnl >= 0
+                ? '동결 정산'
+                : '상폐 손실'
+        }
+      : null
 
   const baseGrave: Delisting = payload.graveyardItem
     ? toGraveyardItem(payload.graveyardItem, market.nowSec, serverTimeMs)

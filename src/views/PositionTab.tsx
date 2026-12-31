@@ -1,5 +1,7 @@
 import { ScaleInControls } from '../ScaleInControls'
 import { type CoinDef, COIN_BY_ID } from '../coins'
+import { type TradeReceiptDto } from '../api'
+import { receiptToHistoryRow } from '../tradingAdapter'
 import {
   calcLiquidationPrice,
   calcPositionValue,
@@ -23,6 +25,9 @@ type Props = {
   displayedPrice?: number
   selectedPos: Position | undefined
   isSelectedDelisted: boolean
+  isServerMode?: boolean
+  serverRecentTrades?: TradeReceiptDto[]
+  orderDisabled?: boolean
   orderFilter: OrderFilter
   setOrderFilter: (filter: OrderFilter) => void
   posDetailsOpen: boolean
@@ -38,6 +43,9 @@ export function PositionTab({
   displayedPrice,
   selectedPos,
   isSelectedDelisted,
+  isServerMode = false,
+  serverRecentTrades = [],
+  orderDisabled = false,
   orderFilter,
   setOrderFilter,
   posDetailsOpen,
@@ -145,6 +153,7 @@ export function PositionTab({
                   position={selectedPos}
                   price={curPrice}
                   cash={m.player.cash}
+                  disabled={orderDisabled}
                   onScaleIn={ratio => handleScaleIn(selectedCoin.id, selectedPos.side, ratio)}
                 />
               </div>
@@ -162,6 +171,7 @@ export function PositionTab({
       <button
         type="button"
         className={`auto-order-row${selectedPos?.takeProfitPrice != null || selectedPos?.stopLossPrice != null ? ' active' : ''}`}
+        disabled={orderDisabled}
         onClick={openOrderSheet}
       >
         <span className="auto-order-icon">
@@ -228,34 +238,53 @@ export function PositionTab({
               statusLabel: '보유 중'
             })
           }
-          for (const lg of m.player.tradeLog.filter(l => l.coinId === selectedCoin.id)) {
-            const base = COIN_BY_ID[lg.coinId]?.basePrice ?? selectedCoin.basePrice
-            rows.push({
-              id: `${lg.id}-exit`,
-              type: 'exit',
-              side: lg.side,
-              leverage: lg.leverage,
-              price: base * lg.exitMult,
-              stake: lg.stake,
-              pnl: lg.pnl,
-              frozenAtHalt: lg.frozenAtHalt,
-              statusLabel: lg.frozenAtHalt
-                ? '거래정지 동결'
-                : lg.result === 'rug'
-                  ? '상장폐지'
-                  : lg.result === 'liq'
-                    ? '강제 청산'
-                    : '청산 완료'
-            })
-            rows.push({
-              id: `${lg.id}-entry`,
-              type: 'entry',
-              side: lg.side,
-              leverage: lg.leverage,
-              price: base * lg.entryMult,
-              stake: lg.stake,
-              statusLabel: '진입'
-            })
+          if (isServerMode) {
+            for (const receipt of serverRecentTrades) {
+              if (receipt.coinId !== selectedCoin.id) continue
+              const converted = receiptToHistoryRow(receipt, id => COIN_BY_ID[id]?.name ?? id)
+              if (converted.kind === 'rescue' || !converted.side || !converted.leverage) continue
+              rows.push({
+                id: converted.id,
+                type: converted.kind,
+                side: converted.side,
+                leverage: converted.leverage,
+                price: converted.price ?? selectedCoin.basePrice,
+                stake: converted.marginBeans,
+                pnl: converted.pnl,
+                frozenAtHalt: converted.frozenAtHalt,
+                statusLabel: converted.statusLabel
+              })
+            }
+          } else {
+            for (const lg of m.player.tradeLog.filter(l => l.coinId === selectedCoin.id)) {
+              const base = COIN_BY_ID[lg.coinId]?.basePrice ?? selectedCoin.basePrice
+              rows.push({
+                id: `${lg.id}-exit`,
+                type: 'exit',
+                side: lg.side,
+                leverage: lg.leverage,
+                price: base * lg.exitMult,
+                stake: lg.stake,
+                pnl: lg.pnl,
+                frozenAtHalt: lg.frozenAtHalt,
+                statusLabel: lg.frozenAtHalt
+                  ? '거래정지 동결'
+                  : lg.result === 'rug'
+                    ? '상장폐지'
+                    : lg.result === 'liq'
+                      ? '강제 청산'
+                      : '청산 완료'
+              })
+              rows.push({
+                id: `${lg.id}-entry`,
+                type: 'entry',
+                side: lg.side,
+                leverage: lg.leverage,
+                price: base * lg.entryMult,
+                stake: lg.stake,
+                statusLabel: '진입'
+              })
+            }
           }
           const filtered = orderFilter === 'all' ? rows : rows.filter(r => r.type === orderFilter)
           if (filtered.length === 0) {

@@ -71,11 +71,14 @@ function EntryPreview({ side, stake, price, leverage }: {
 type Props = {
   selectedCoin: CoinDef
   selectedRoom: RoomState
+  displayedPrice?: number
   cash: number
   entryMode: 'amount' | 'qty'
   setEntryMode: (mode: 'amount' | 'qty') => void
   leverage: Leverage
   setLeverage: (value: Leverage) => void
+  pending?: boolean
+  disabledReason?: string | null
   handleEnter: (coinId: string, side: TradeSide, stake: number) => void
   triggerTap: () => void
   onClose: () => void
@@ -84,16 +87,20 @@ type Props = {
 export function EntrySheet({
   selectedCoin,
   selectedRoom,
+  displayedPrice,
   cash,
   entryMode,
   setEntryMode,
   leverage,
   setLeverage,
+  pending = false,
+  disabledReason = null,
   handleEnter,
   triggerTap,
   onClose
 }: Props) {
-  const entryPrice = selectedCoin.basePrice * selectedRoom.mult
+  const entryPrice = displayedPrice ?? selectedCoin.basePrice * selectedRoom.mult
+  const isBlocked = pending || !!disabledReason
   const livePct = ((entryPrice - selectedCoin.basePrice) / selectedCoin.basePrice) * 100
   const [levDropdownOpen, setLevDropdownOpen] = useState(false)
   const [entryInput, setEntryInput] = useState(() => {
@@ -307,6 +314,12 @@ export function EntrySheet({
           </div>
         )}
 
+        {disabledReason && (
+          <div className="entry-risk-note warn">
+            {disabledReason}
+          </div>
+        )}
+
         <div className="entry-risk-note">
           최대 손실: 진입금 전액 · 다른 종목 및 남은 {CURRENCY_UNIT} 유지
         </div>
@@ -315,22 +328,26 @@ export function EntrySheet({
           <button
             type="button"
             className="btn-long"
-            disabled={!canPreview}
+            disabled={!canPreview || isBlocked}
             onClick={() => handleEnter(selectedCoin.id, 'long', stake)}
           >
-            {COPY.longBtn}
+            {pending ? '처리 중...' : COPY.longBtn}
             <small>
-              {selectedRoom.phase === 'countdown' ? COPY.countdownEntrySub : `${leverage}배 · ${COPY.longEntrySub}`}
+              {disabledReason
+                ? disabledReason
+                : selectedRoom.phase === 'countdown'
+                  ? COPY.countdownEntrySub
+                  : `${leverage}배 · ${COPY.longEntrySub}`}
             </small>
           </button>
           <button
             type="button"
             className="btn-short"
-            disabled={!canPreview}
+            disabled={!canPreview || isBlocked}
             onClick={() => handleEnter(selectedCoin.id, 'short', stake)}
           >
-            {COPY.shortBtn}
-            <small>{`${leverage}배 · ${COPY.shortBtnSub}`}</small>
+            {pending ? '처리 중...' : COPY.shortBtn}
+            <small>{disabledReason ?? `${leverage}배 · ${COPY.shortBtnSub}`}</small>
           </button>
         </div>
       </div>

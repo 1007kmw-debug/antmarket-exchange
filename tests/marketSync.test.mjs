@@ -14,9 +14,12 @@ import {
   applyRoomDelisted,
   applyRoomRelisted,
   applyRoomSnapshot,
+  dispatchPortfolioWsMessage,
   evaluateLocalPositionAtPrice,
   filterVisibleChats,
-  formatChatTimeHHMM
+  formatChatTimeHHMM,
+  parsePortfolioSnapshot,
+  parsePortfolioUpdate
 } from '../src/marketSync.ts'
 import { interpolatePrice, LivePlayback } from '../src/livePlayback.ts'
 
@@ -383,4 +386,172 @@ test('applyRoomRelisted handles both same-coin new season and slot replacement',
   assert.equal(market.rooms[oldId], undefined)
   assert.ok(market.rooms[replacementDef.id])
   assert.ok(market.activeCoins.some(c => c.id === replacementDef.id))
+})
+
+test('parsePortfolioSnapshot, parsePortfolioUpdate, and dispatchPortfolioWsMessage validate and dispatch', () => {
+  const wallet = {
+    cashBeans: 900_000,
+    realizedPnl: 10_000,
+    winCount: 1,
+    lossCount: 0,
+    rescueCount: 0,
+    lastRescueAt: null,
+    version: 4
+  }
+  const positions = [
+    {
+      id: 'p1',
+      coinId: 'mon',
+      season: 1,
+      side: 'long',
+      leverage: 5,
+      marginBeans: 100_000,
+      entryPrice: 1000,
+      liqPrice: 840,
+      tpPrice: null,
+      slPrice: null,
+      openedAt: 1_700_000_000_000,
+      realizedPnl: 0
+    }
+  ]
+
+  const snapMsg = {
+    v: 1,
+    type: 'portfolio.snapshot',
+    serverTime: 1_700_000_001_000,
+    payload: { wallet, positions }
+  }
+  assert.ok(parsePortfolioSnapshot(snapMsg))
+  assert.equal(parsePortfolioUpdate(snapMsg), null)
+
+  const updMsg = {
+    v: 1,
+    type: 'portfolio.update',
+    serverTime: 1_700_000_002_000,
+    payload: { reason: 'open', wallet: { ...wallet, version: 5 }, positions }
+  }
+  assert.ok(parsePortfolioUpdate(updMsg))
+  assert.equal(parsePortfolioSnapshot(updMsg), null)
+
+  const badMsg = {
+    v: 1,
+    type: 'portfolio.snapshot',
+    serverTime: 1_700_000_003_000,
+    payload: { wallet: { cashBeans: 'bad' }, positions: [] }
+  }
+  assert.equal(parsePortfolioSnapshot(badMsg), null)
+
+  let gotSnap = null
+  let gotUpd = null
+  assert.equal(
+    dispatchPortfolioWsMessage(snapMsg, {
+      onPortfolioSnapshot: (p, t) => { gotSnap = { p, t } },
+      onPortfolioUpdate: (p, t) => { gotUpd = { p, t } }
+    }),
+    true
+  )
+  assert.equal(gotSnap.t, 1_700_000_001_000)
+  assert.equal(gotUpd, null)
+
+  assert.equal(
+    dispatchPortfolioWsMessage(updMsg, {
+      onPortfolioSnapshot: () => {},
+      onPortfolioUpdate: (p, t) => { gotUpd = { p, t } }
+    }),
+    true
+  )
+  assert.equal(gotUpd.p.reason, 'open')
+  assert.equal(gotUpd.p.wallet.version, 5)
+  assert.equal(dispatchPortfolioWsMessage(badMsg, {}), false)
+})
+
+test('server pools sync directly without double-counting and serverAuthoritative skips local fills', () => {
+  const market = createMarket('테스터')
+  const serverNow = 1_700_000_050_000
+  market.rooms.mon.phase = 'flying'
+  market.rooms.mon.mult = 1
+
+  const coins = market.activeCoins.map(c =>
+    makeSummary(
+      c,
+      c.id === 'mon'
+        ? { price: 1000, longPool: 4_200_000, shortPool: 1_800_000, longRatio: 0.7, shortRatio: 0.3 }
+        : {}
+    )
+  )
+  applyMarketSnapshot(market, { coins, graveyard: [], upcoming: [], activeEvent: null, hanRiverQueue: 0 }, serverNow)
+  assert.equal(market.rooms.mon.longPool, 4_200_000)
+  assert.equal(market.rooms.mon.shortPool, 1_800_000)
+  assert.equal(market.rooms.mon.longRatio, 0.7)
+
+  applyRoomSnapshot(
+    market,
+    {
+      coinId: 'mon',
+      roundNum: 1,
+      status: 'active',
+      phase: 'flying',
+      longPool: 5_000_000,
+      shortPool: 2_500_000,
+      longRatio: 2 / 3,
+      shortRatio: 1 / 3,
+      candles: [],
+      chat: [],
+      feed: [],
+      liquidations: []
+    },
+    serverNow
+  )
+  assert.equal(market.rooms.mon.longPool, 5_000_000)
+  assert.equal(market.rooms.mon.shortPool, 2_500_000)
+
+  // Open a local mirrored position, then send a tick crossing TP/liq and a delist event in serverAuthoritative mode.
+  assert.ok(enterPosition(market, 'mon', 'long', 0.5, 5))
+  assert.equal(setPositionOrders(market, 'mon', { takeProfitPrice: 1100, stopLossPrice: 900 }).ok, true)
+  const cashBefore = market.player.cash
+  const logsBefore = market.player.tradeLog.length
+
+  const tickCoins = market.activeCoins.map(c =>
+    makeSummary(
+      c,
+      c.id === 'mon'
+        ? { price: 700, longPool: 3_000_000, shortPool: 2_000_000, longRatio: 0.6, shortRatio: 0.4 }
+        : {}
+    )
+  )
+  applyMarketTick(
+    market,
+    { coins: tickCoins, activeEvent: null, hanRiverQueue: 0 },
+    serverNow + 2000,
+    { serverAuthoritative: true }
+  )
+  assert.equal(market.rooms.mon.longPool, 3_000_000)
+  assert.equal(market.rooms.mon.shortPool, 2_000_000)
+  assert.ok(market.player.positions.mon) // NOT liquidated/stopped locally
+  assert.equal(market.player.cash, cashBefore)
+  assert.equal(market.player.tradeLog.length, logsBefore)
+
+  applyRoomDelisted(
+    market,
+    {
+      coinId: 'mon',
+      ticker: 'MON',
+      name: '월요일삭제',
+      roundNum: 1,
+      delistedAt: serverNow + 4000,
+      relistAt: serverNow + 22_000,
+      peakPrice: 1200,
+      lastTradingPrice: 900,
+      survivalSec: 60,
+      reason: '사유',
+      nextCoinId: 'mon',
+      graveyardItem: null
+    },
+    serverNow + 4000,
+    { serverAuthoritative: true }
+  )
+  assert.equal(market.rooms.mon.status, 'delisted')
+  assert.ok(market.player.positions.mon) // NOT settled locally
+  assert.equal(market.player.cash, cashBefore)
+  assert.equal(market.player.tradeLog.length, logsBefore)
 })

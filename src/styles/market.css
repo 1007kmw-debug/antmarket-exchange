@@ -708,6 +708,75 @@
 
 .rank-summary { font-size: 11.5px; color: var(--text-2); }
 
+.rank-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.rank-head-row h3 {
+  margin: 0;
+}
+
+.rank-refresh-btn {
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--pill);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.rank-refresh-btn:disabled {
+  opacity: 0.5;
+}
+
+.rank-my-card {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--brand-gold-border);
+  background: var(--brand-gold-soft);
+}
+
+.rank-my-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rank-my-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.rank-my-badge {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--brand-gold-border);
+  color: var(--brand-gold);
+  font-size: 11.5px;
+  font-weight: 900;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.rank-my-note {
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
 .rank-queue-line {
   margin-top: 8px;
   padding: 7px 10px;

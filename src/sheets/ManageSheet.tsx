@@ -11,8 +11,11 @@ import { BottomSheet, SheetTitle } from './BottomSheet'
 type Props = {
   selectedCoin: CoinDef
   selectedRoom: RoomState
+  displayedPrice?: number
   selectedPos: Position
   cash: number
+  pending?: boolean
+  disabledReason?: string | null
   handleScaleIn: (coinId: string, side: TradeSide, ratio: number) => void
   handleExit: (coinId: string, fraction: 0.5 | 1) => void
   openOrderSheet: () => void
@@ -22,19 +25,26 @@ type Props = {
 export function ManageSheet({
   selectedCoin,
   selectedRoom,
+  displayedPrice,
   selectedPos,
   cash,
+  pending = false,
+  disabledReason = null,
   handleScaleIn,
   handleExit,
   openOrderSheet,
   onClose
 }: Props) {
-  const curPrice = getRoomLivePrice(selectedRoom, selectedCoin.basePrice)
-  const liveVal = calcPositionValue(selectedPos, selectedRoom.mult)
+  const curPrice = displayedPrice ?? getRoomLivePrice(selectedRoom, selectedCoin.basePrice)
+  const liveVal = calcPositionValue(
+    selectedPos,
+    displayedPrice == null ? selectedRoom.mult : curPrice / selectedCoin.basePrice
+  )
   const pnl = liveVal - selectedPos.stake
   const pct = (pnl / Math.max(1, selectedPos.stake)) * 100
   const hasOrder = selectedPos.takeProfitPrice != null || selectedPos.stopLossPrice != null
   const isProfit = pnl >= 0
+  const isBlocked = pending || !!disabledReason
 
   return (
     <BottomSheet label="포지션 관리" onClose={onClose}>
@@ -77,11 +87,18 @@ export function ManageSheet({
         </div>
       </div>
 
+      {disabledReason && (
+        <div className="entry-risk-note warn">
+          {disabledReason}
+        </div>
+      )}
+
       <div className="scale-card-inner">
         <ScaleInControls
           position={selectedPos}
           price={curPrice}
           cash={cash}
+          disabled={isBlocked}
           onScaleIn={ratio => handleScaleIn(selectedCoin.id, selectedPos.side, ratio)}
         />
       </div>
@@ -89,6 +106,7 @@ export function ManageSheet({
       <button
         type="button"
         className={`auto-order-row${hasOrder ? ' active' : ''}`}
+        disabled={isBlocked}
         onClick={openOrderSheet}
       >
         <span className="auto-order-icon">
@@ -114,18 +132,20 @@ export function ManageSheet({
         <button
           type="button"
           className="btn-action-half"
+          disabled={isBlocked}
           onClick={() => handleExit(selectedCoin.id, 0.5)}
         >
-          <span className="act-title">{pnl >= 0 ? '50% 반익절' : '50% 정리'}</span>
-          <small>{pnl >= 0 ? COPY.exitHalfProfitSub : COPY.exitHalfLossSub}</small>
+          <span className="act-title">{pending ? '처리 중...' : pnl >= 0 ? '50% 반익절' : '50% 정리'}</span>
+          <small>{disabledReason ?? (pnl >= 0 ? COPY.exitHalfProfitSub : COPY.exitHalfLossSub)}</small>
         </button>
         <button
           type="button"
           className="btn-action-close"
+          disabled={isBlocked}
           onClick={() => handleExit(selectedCoin.id, 1)}
         >
-          <span className="act-title">{COPY.exitAllBtn}</span>
-          <small>{COPY.exitAllSub}</small>
+          <span className="act-title">{pending ? '처리 중...' : COPY.exitAllBtn}</span>
+          <small>{disabledReason ?? COPY.exitAllSub}</small>
         </button>
       </div>
     </BottomSheet>

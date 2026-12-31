@@ -5,10 +5,11 @@ type Props = {
   position: Position
   price: number
   cash: number
+  disabled?: boolean
   onScaleIn: (ratio: number) => void
 }
 
-export function ScaleInControls({ position, price, cash, onScaleIn }: Props) {
+export function ScaleInControls({ position, price, cash, disabled = false, onScaleIn }: Props) {
   const { side, leverage, avgEntryPrice } = position
   const isAvgDown = side === 'long' ? price < avgEntryPrice : price > avgEntryPrice
 
@@ -29,7 +30,7 @@ export function ScaleInControls({ position, price, cash, onScaleIn }: Props) {
             key={ratio}
             type="button"
             className={`scale-btn${ratio === 1 ? ' allin' : ''} ${side}`}
-            disabled={cash < 1}
+            disabled={disabled || cash < 1}
             onClick={() => onScaleIn(ratio)}
           >
             {ratio === 1 ? '+올인' : `+${ratio * 100}%`}

@@ -17,16 +17,22 @@ function roundOrderPrice(price: number): number {
 type Props = {
   selectedCoin: CoinDef
   selectedRoom: RoomState
+  displayedPrice?: number
   selectedPos: Position
-  handleSaveOrders: (tp: string, sl: string) => void
-  handleClearAllOrders: () => void
+  pending?: boolean
+  disabledReason?: string | null
+  handleSaveOrders: (tp: string, sl: string) => boolean | Promise<boolean>
+  handleClearAllOrders: () => boolean | Promise<boolean>
   onClose: () => void
 }
 
 export function OrderSheet({
   selectedCoin,
   selectedRoom,
+  displayedPrice,
   selectedPos,
+  pending = false,
+  disabledReason = null,
   handleSaveOrders,
   handleClearAllOrders,
   onClose
@@ -34,7 +40,20 @@ export function OrderSheet({
   const initialPrice = (price?: number | null) => price == null ? '' : String(roundOrderPrice(price))
   const [tpInput, setTpInput] = useState(() => initialPrice(selectedPos.takeProfitPrice))
   const [slInput, setSlInput] = useState(() => initialPrice(selectedPos.stopLossPrice))
-  const rawPrice = selectedCoin.basePrice * selectedRoom.mult
+  const rawPrice = displayedPrice ?? selectedCoin.basePrice * selectedRoom.mult
+  const isBlocked = pending || !!disabledReason
+  const revertInputs = () => {
+    setTpInput(initialPrice(selectedPos.takeProfitPrice))
+    setSlInput(initialPrice(selectedPos.stopLossPrice))
+  }
+  const onSaveClick = async () => {
+    const ok = await handleSaveOrders(tpInput, slInput)
+    if (!ok) revertInputs()
+  }
+  const onClearClick = async () => {
+    const ok = await handleClearAllOrders()
+    if (!ok) revertInputs()
+  }
   const isShort = selectedPos.side === 'short'
   const liqPrice = selectedPos.liquidationPrice
   const tpNum = parseOrderInput(tpInput)
@@ -91,12 +110,13 @@ export function OrderSheet({
             type="number"
             inputMode="decimal"
             step="any"
+            disabled={isBlocked}
             value={tpInput}
             onChange={e => setTpInput(e.target.value)}
             placeholder={isShort ? '현재가보다 낮은 가격' : '현재가보다 높은 가격'}
           />
           <span className="order-unit">{CURRENCY_UNIT}</span>
-          <button type="button" className="order-clear-btn" onClick={() => setTpInput('')}>
+          <button type="button" className="order-clear-btn" disabled={isBlocked} onClick={() => setTpInput('')}>
             해제
           </button>
         </div>
@@ -134,12 +154,13 @@ export function OrderSheet({
             type="number"
             inputMode="decimal"
             step="any"
+            disabled={isBlocked}
             value={slInput}
             onChange={e => setSlInput(e.target.value)}
             placeholder={isShort ? '현재가보다 높은 가격' : '현재가보다 낮은 가격'}
           />
           <span className="order-unit">{CURRENCY_UNIT}</span>
-          <button type="button" className="order-clear-btn" onClick={() => setSlInput('')}>
+          <button type="button" className="order-clear-btn" disabled={isBlocked} onClick={() => setSlInput('')}>
             해제
           </button>
         </div>
@@ -173,11 +194,11 @@ export function OrderSheet({
       </div>
 
       <div className="order-sheet-actions">
-        <button type="button" className="secondary-btn" onClick={handleClearAllOrders}>
+        <button type="button" className="secondary-btn" disabled={isBlocked} onClick={() => void onClearClick()}>
           전체 해제
         </button>
-        <button type="button" className="order-save-btn" onClick={() => handleSaveOrders(tpInput, slInput)}>
-          저장
+        <button type="button" className="order-save-btn" disabled={isBlocked} onClick={() => void onSaveClick()}>
+          {pending ? '저장 중...' : disabledReason ?? '저장'}
         </button>
       </div>
     </BottomSheet>

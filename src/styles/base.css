@@ -207,6 +207,16 @@ button {
   color: var(--muted);
 }
 
+.conn-pill.reconnecting {
+  background: var(--orange-soft);
+  border-color: rgba(249, 115, 22, 0.42);
+  color: var(--orange-text);
+}
+
+.conn-pill.reconnecting .conn-dot {
+  animation: pulseDot 0.9s infinite;
+}
+
 .conn-dot {
   width: 5px;
   height: 5px;

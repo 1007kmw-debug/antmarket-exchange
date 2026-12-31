@@ -39,20 +39,30 @@ import { LivePlayback } from './livePlayback'
 import {
   ApiError,
   blockUser,
+  closeOrder,
   connectMarketSocket,
   createGuestSession,
   fetchBlocks,
   fetchLeaderboard,
   fetchMe,
+  fetchPortfolio,
   fetchRoomChat,
+  openOrder,
   reportMessage,
+  requestWalletRescue,
   syncTraderScore,
   unblockUser,
+  updatePositionTpSl,
   updateProfile,
   type ChatMessageDto,
+  type LeaderboardResponse,
   type MarketSocketClient,
+  type PortfolioUpdatePayload,
   type PublicUser,
   type ReportReason,
+  type ServerPositionDto,
+  type TradeReceiptDto,
+  type WalletDto,
   type WsErrorPayload
 } from './api'
 import {
@@ -62,9 +72,20 @@ import {
   applyRoomDelisted,
   applyRoomRelisted,
   applyRoomSnapshot,
+  dispatchPortfolioWsMessage,
   filterVisibleChats,
   isPlayerChatSide
 } from './marketSync'
+import {
+  calcServerPositionPnl,
+  calcServerTotalEquity,
+  createIdempotencyManager,
+  createReceiptDeduper,
+  dedupKeyForUpdate,
+  formatPortfolioFeedback,
+  serverPositionToUiPosition,
+  shouldApplyPortfolioVersion
+} from './tradingAdapter'
 import { kstTodayKey, sanitizeNickname, type LeaderboardStats } from './leaderboard'
 import {
   claimMissionReward,
@@ -302,9 +323,31 @@ export function App() {
   const [talkFilter, setTalkFilter] = useState<'all' | 'chat'>('all')
   const [toast, setToast] = useState<string | null>(null)
   const [wsMode, setWsMode] = useState<'live' | 'local'>('local')
+  const [connState, setConnState] = useState<'offline' | 'live' | 'reconnecting'>('offline')
+  const connStateRef = useRef<'offline' | 'live' | 'reconnecting'>('offline')
+  const hasConnectedServerRef = useRef(false)
   const wsConnectedRef = useRef(false)
+  const connectionEpochRef = useRef(0)
+  const fetchedPortfolioEpochRef = useRef(-1)
   const playback = useLazyRef(() => new LivePlayback()).current
+  const idempotencyRef = useLazyRef(() => createIdempotencyManager())
+  const receiptDeduperRef = useLazyRef(() => createReceiptDeduper(160))
   const socketRef = useRef<MarketSocketClient | null>(null)
+  const [serverWallet, setServerWallet] = useState<WalletDto | null>(null)
+  const serverWalletRef = useRef<WalletDto | null>(null)
+  const walletVersionRef = useRef<number | null>(null)
+  const [serverPositions, setServerPositions] = useState<ServerPositionDto[]>([])
+  const serverPositionsRef = useRef<ServerPositionDto[]>([])
+  const [serverRecentTrades, setServerRecentTrades] = useState<TradeReceiptDto[]>([])
+  const [serverLeaderboard, setServerLeaderboard] = useState<LeaderboardResponse | null>(null)
+  const [serverLeaderboardLoading, setServerLeaderboardLoading] = useState(false)
+  const [orderPending, setOrderPending] = useState(false)
+  const orderPendingRef = useRef(false)
+  const [rescuePending, setRescuePending] = useState(false)
+  const rescuePendingRef = useRef(false)
+  const [serverRescueCooldownLeft, setServerRescueCooldownLeft] = useState(0)
+  const tabRef = useRef<MainTab>('market')
+  tabRef.current = tab
   const [myPublicId, setMyPublicId] = useState('')
   const myPublicIdRef = useRef('')
   const serverOffsetMsRef = useRef(0)
@@ -324,10 +367,20 @@ export function App() {
     processSimEvents: (events: SimEvent[], nowMs: number) => void
     consumeNotifications: (heldBefore: Set<string>) => void
     checkBankruptcy: (nowMs: number) => void
+    applyServerPortfolio: (
+      wallet: WalletDto,
+      positions: ServerPositionDto[],
+      opts?: { force?: boolean; receipt?: TradeReceiptDto; recentTrades?: TradeReceiptDto[] }
+    ) => boolean
+    handleServerFeedback: (payload: PortfolioUpdatePayload, immediate?: boolean) => void
+    refreshServerLeaderboard: () => void
   }>({
     processSimEvents: () => {},
     consumeNotifications: () => {},
-    checkBankruptcy: () => {}
+    checkBankruptcy: () => {},
+    applyServerPortfolio: () => false,
+    handleServerFeedback: () => {},
+    refreshServerLeaderboard: () => {}
   })
 
   const syncMissionDay = (): DailyMissionState => {
@@ -455,6 +508,7 @@ export function App() {
   }
 
   const syncScoreNow = (overrideNick?: string) => {
+    if (hasConnectedServerRef.current) return
     const m = marketRef.current
     const eq = calcTotalEquity(m)
     const nick = sanitizeNickname(overrideNick ?? m.player.nickname, '익명개미')
@@ -476,12 +530,132 @@ export function App() {
     })
   }
 
+  const refreshServerLeaderboard = () => {
+    if (!hasConnectedServerRef.current) return
+    setServerLeaderboardLoading(true)
+    void fetchLeaderboard('server')
+      .then(data => {
+        setServerLeaderboard(data)
+      })
+      .catch(() => {})
+      .finally(() => {
+        setServerLeaderboardLoading(false)
+      })
+  }
+
+  const projectServerStateToMarket = (wallet: WalletDto, positions: ServerPositionDto[]) => {
+    const m = marketRef.current
+    m.player.cash = wallet.cashBeans
+    m.player.realizedPnl = wallet.realizedPnl
+    m.player.wins = wallet.winCount
+    m.player.losses = wallet.lossCount
+    m.player.bankruptcies = wallet.rescueCount
+    const nextMap: Record<string, ReturnType<typeof serverPositionToUiPosition>> = {}
+    for (const dto of positions) {
+      const coin = COIN_BY_ID[dto.coinId]
+      const room = m.rooms[dto.coinId]
+      const base = coin?.basePrice ?? dto.entryPrice
+      const curPrice = room ? base * room.mult : dto.entryPrice
+      nextMap[dto.coinId] = serverPositionToUiPosition(dto, base, curPrice)
+    }
+    m.player.positions = nextMap
+  }
+
+  const applyServerPortfolio = (
+    wallet: WalletDto,
+    positions: ServerPositionDto[],
+    opts?: { force?: boolean; receipt?: TradeReceiptDto; recentTrades?: TradeReceiptDto[] }
+  ): boolean => {
+    if (!shouldApplyPortfolioVersion(walletVersionRef.current, wallet.version, opts?.force)) {
+      return false
+    }
+    walletVersionRef.current = wallet.version
+    serverWalletRef.current = wallet
+    setServerWallet(wallet)
+    serverPositionsRef.current = positions
+    setServerPositions(positions)
+
+    if (opts?.recentTrades) {
+      setServerRecentTrades(opts.recentTrades.slice(0, 30))
+    } else if (opts?.receipt) {
+      const rec = opts.receipt
+      setServerRecentTrades(prev => (prev.some(t => t.id === rec.id) ? prev : [rec, ...prev].slice(0, 30)))
+    }
+
+    projectServerStateToMarket(wallet, positions)
+
+    const rec = opts?.receipt
+    if (rec?.coinId && (rec.type === 'delist_shield' || rec.type === 'delist_loss' || rec.type === 'delist_short')) {
+      const m = marketRef.current
+      const rm = m.rooms[rec.coinId]
+      const serverRec = {
+        pnl: rec.realizedPnl,
+        peakPrice: rm?.settlement?.peakPrice ?? (rec.price ?? 0),
+        drawdownPct: rm?.settlement && rm.settlement.peakPrice > 0
+          ? Math.max(0, (1 - rm.settlement.lastTradingPrice / rm.settlement.peakPrice) * 100)
+          : 0,
+        survivalSec: rm?.settlement?.survivalSec ?? 0,
+        defensePrice: rec.type === 'delist_shield' ? rec.price : null,
+        label: rec.type === 'delist_shield'
+          ? '손절 방어'
+          : rec.type === 'delist_short'
+            ? '동결 정산'
+            : '상폐 손실'
+      }
+      if (rm?.settlement) {
+        rm.settlement = { ...rm.settlement, receipt: serverRec }
+      }
+      const gIdx = m.graveyard.findIndex(g => g.coinId === rec.coinId && g.season === rec.season)
+      if (gIdx >= 0) {
+        m.graveyard[gIdx] = { ...m.graveyard[gIdx], receipt: serverRec }
+      }
+    }
+
+    return true
+  }
+
+  const handleServerFeedback = (payload: PortfolioUpdatePayload, immediate = false) => {
+    const key = dedupKeyForUpdate(payload)
+    if (!receiptDeduperRef.current.markIfNew(key)) return
+    const fb = formatPortfolioFeedback(payload, id => COIN_BY_ID[id]?.name ?? id)
+    const audio = audioRef.current
+    if (fb.audio === 'order') audio.order('long')
+    else if (fb.audio === 'profit') audio.profit(false)
+    else if (fb.audio === 'bigProfit') audio.profit(true)
+    else if (fb.audio === 'loss') audio.loss()
+    else if (fb.audio === 'liquidation') audio.liquidation()
+    else if (fb.audio === 'rug') audio.rugpull()
+    else if (fb.audio === 'rescue') audio.rescueDone()
+
+    if (fb.haptic !== 'none') triggerHaptic(fb.haptic, mutedRef.current)
+    if (immediate) showToast(fb.toast)
+    else enqueueToast(fb.toast)
+
+    if (fb.banner && payload.receipt?.coinId === selectedCoinRef.current) {
+      showSurvivalBanner(fb.banner)
+    }
+
+    if (
+      tabRef.current === 'ranking' &&
+      (payload.reason === 'tp' ||
+        payload.reason === 'sl' ||
+        payload.reason === 'liquidation' ||
+        payload.reason === 'delist_shield' ||
+        payload.reason === 'delist_loss' ||
+        payload.reason === 'delist_short')
+    ) {
+      refreshServerLeaderboard()
+    }
+  }
+
   useEffect(() => {
-    void fetchLeaderboard().then(setStats)
+    if (!hasConnectedServerRef.current) void fetchLeaderboard().then(setStats)
   }, [])
 
   useEffect(() => {
-    if (tab === 'ranking') void fetchLeaderboard().then(setStats)
+    if (tab !== 'ranking') return
+    if (hasConnectedServerRef.current) refreshServerLeaderboard()
+    else void fetchLeaderboard().then(setStats)
   }, [tab])
 
   const selectedCoinRef = useRef<string | null>(null)
@@ -618,6 +792,7 @@ export function App() {
   }
 
   const checkBankruptcy = (nowMs: number) => {
+    if (hasConnectedServerRef.current) return
     const m = marketRef.current
     if (!rescueActiveRef.current && isBankrupt(m)) {
       rescueActiveRef.current = true
@@ -630,7 +805,14 @@ export function App() {
     }
   }
 
-  handlersRef.current = { processSimEvents, consumeNotifications, checkBankruptcy }
+  handlersRef.current = {
+    processSimEvents,
+    consumeNotifications,
+    checkBankruptcy,
+    applyServerPortfolio,
+    handleServerFeedback,
+    refreshServerLeaderboard
+  }
 
   // Auto guest session & realtime WebSocket connection (gracefully falls back to local sim)
   useEffect(() => {
@@ -677,20 +859,56 @@ export function App() {
         })
         .catch(() => {})
 
+      const fetchPortfolioOnceForEpoch = () => {
+        const epoch = connectionEpochRef.current
+        if (fetchedPortfolioEpochRef.current === epoch) return
+        fetchedPortfolioEpochRef.current = epoch
+        void fetchPortfolio()
+          .then(res => {
+            if (cancelled) return
+            handlersRef.current.applyServerPortfolio(res.wallet, res.positions, {
+              force: true,
+              recentTrades: res.recentTrades
+            })
+            setTick(v => (v + 1) % 1_000_000)
+          })
+          .catch(() => {
+            fetchedPortfolioEpochRef.current = -1
+          })
+      }
+
       const client = connectMarketSocket({
         onOpen: () => {
           if (cancelled) return
           playback.reset()
+          hasConnectedServerRef.current = true
+          connectionEpochRef.current += 1
           wsConnectedRef.current = true
+          connStateRef.current = 'live'
+          setConnState('live')
           setWsMode('live')
+          setRescueOpen(false)
+          rescueActiveRef.current = false
           const cur = selectedCoinRef.current
           if (cur) client.subscribe(cur)
+          fetchPortfolioOnceForEpoch()
+          handlersRef.current.refreshServerLeaderboard()
         },
         onClose: () => {
           if (cancelled) return
           playback.reset()
-          wsConnectedRef.current = false
-          setWsMode('local')
+          if (hasConnectedServerRef.current) {
+            // Stay in server-authoritative mode while reconnecting so local engine never takes over.
+            wsConnectedRef.current = true
+            connStateRef.current = 'reconnecting'
+            setConnState('reconnecting')
+            setWsMode('local')
+          } else {
+            wsConnectedRef.current = false
+            connStateRef.current = 'offline'
+            setConnState('offline')
+            setWsMode('local')
+          }
         },
         onMessage: msg => {
           if (cancelled) return
@@ -699,8 +917,41 @@ export function App() {
           setServerOffsetMs(offset)
           const m = marketRef.current
 
+          if (
+            dispatchPortfolioWsMessage(msg, {
+              onPortfolioSnapshot: payload => {
+                hasConnectedServerRef.current = true
+                wsConnectedRef.current = true
+                connStateRef.current = 'live'
+                setConnState('live')
+                setWsMode('live')
+                handlersRef.current.applyServerPortfolio(payload.wallet, payload.positions, { force: true })
+                fetchPortfolioOnceForEpoch()
+                setTick(v => (v + 1) % 1_000_000)
+              },
+              onPortfolioUpdate: payload => {
+                const applied = handlersRef.current.applyServerPortfolio(
+                  payload.wallet,
+                  payload.positions,
+                  { receipt: payload.receipt }
+                )
+                if (applied) handlersRef.current.handleServerFeedback(payload, false)
+                else if (payload.receipt) {
+                  // Even if version matched/cached, still attempt deduped feedback once.
+                  handlersRef.current.handleServerFeedback(payload, false)
+                }
+                setTick(v => (v + 1) % 1_000_000)
+              }
+            })
+          ) {
+            return
+          }
+
           if (msg.type === 'session.ready') {
+            hasConnectedServerRef.current = true
             wsConnectedRef.current = true
+            connStateRef.current = 'live'
+            setConnState('live')
             setWsMode('live')
             myPublicIdRef.current = msg.payload.publicId
             setMyPublicId(msg.payload.publicId)
@@ -708,9 +959,13 @@ export function App() {
             setNickname(nick)
             m.player.nickname = nick
             applyBlockedSet(msg.payload.blockedUserIds)
+            fetchPortfolioOnceForEpoch()
           } else if (msg.type === 'market.snapshot') {
             playback.reset()
             applyMarketSnapshot(m, msg.payload, msg.serverTime)
+            if (serverWalletRef.current) {
+              projectServerStateToMarket(serverWalletRef.current, serverPositionsRef.current)
+            }
             setTick(v => (v + 1) % 1_000_000)
           } else if (msg.type === 'room.snapshot') {
             playback.reset()
@@ -719,25 +974,48 @@ export function App() {
             setRoomChatsByCoin(prev => ({ ...prev, [msg.payload.coinId]: visible }))
             setTick(v => (v + 1) % 1_000_000)
           } else if (msg.type === 'market.tick') {
-            const heldBefore = new Set<string>(
-              Object.keys(m.player.positions).filter(id => !!m.player.positions[id])
-            )
             const selected = selectedCoinRef.current
             playback.begin(selected ? m.rooms[selected] : undefined, msg.payload, performance.now())
-            const events = applyMarketTick(m, msg.payload, msg.serverTime)
-            handlersRef.current.processSimEvents(events, performance.now())
-            handlersRef.current.consumeNotifications(heldBefore)
-            handlersRef.current.checkBankruptcy(performance.now())
+            const events = applyMarketTick(m, msg.payload, msg.serverTime, {
+              serverAuthoritative: hasConnectedServerRef.current
+            })
+            if (serverWalletRef.current) {
+              projectServerStateToMarket(serverWalletRef.current, serverPositionsRef.current)
+            }
+            if (!hasConnectedServerRef.current) {
+              const heldBefore = new Set<string>(
+                Object.keys(m.player.positions).filter(id => !!m.player.positions[id])
+              )
+              handlersRef.current.processSimEvents(events, performance.now())
+              handlersRef.current.consumeNotifications(heldBefore)
+              handlersRef.current.checkBankruptcy(performance.now())
+            } else {
+              for (const ev of events) {
+                if (
+                  (ev.kind === 'shortSqueeze' || ev.kind === 'longFlush') &&
+                  ev.coinId === selectedCoinRef.current
+                ) {
+                  playEvent(ev, selectedCoinRef.current)
+                  triggerHaptic('tap', mutedRef.current)
+                }
+              }
+            }
             setTick(v => (v + 1) % 1_000_000)
           } else if (msg.type === 'room.delisted') {
             if (selectedCoinRef.current === msg.payload.coinId) playback.reset()
-            const heldBefore = new Set<string>(
-              Object.keys(m.player.positions).filter(id => !!m.player.positions[id])
-            )
-            const events = applyRoomDelisted(m, msg.payload, msg.serverTime)
-            handlersRef.current.processSimEvents(events, performance.now())
-            handlersRef.current.consumeNotifications(heldBefore)
-            handlersRef.current.checkBankruptcy(performance.now())
+            const events = applyRoomDelisted(m, msg.payload, msg.serverTime, {
+              serverAuthoritative: hasConnectedServerRef.current
+            })
+            if (!hasConnectedServerRef.current) {
+              const heldBefore = new Set<string>(
+                Object.keys(m.player.positions).filter(id => !!m.player.positions[id])
+              )
+              handlersRef.current.processSimEvents(events, performance.now())
+              handlersRef.current.consumeNotifications(heldBefore)
+              handlersRef.current.checkBankruptcy(performance.now())
+            } else if (msg.payload.coinId === selectedCoinRef.current) {
+              audioRef.current.rugpull()
+            }
             setTick(v => (v + 1) % 1_000_000)
           } else if (msg.type === 'room.relisted') {
             const { oldCoinId, newCoinId } = applyRoomRelisted(m, msg.payload, msg.serverTime)
@@ -887,7 +1165,18 @@ export function App() {
         handlersRef.current.checkBankruptcy(now)
       }
 
-      if (rescueActiveRef.current) {
+      if (hasConnectedServerRef.current) {
+        const w = serverWalletRef.current
+        if (w && serverPositionsRef.current.length === 0 && w.cashBeans < 10_000) {
+          const leftMs = w.lastRescueAt == null
+            ? 0
+            : Math.max(0, w.lastRescueAt + RESCUE_DURATION_SEC * 1000 - (Date.now() + serverOffsetMsRef.current))
+          setServerRescueCooldownLeft(leftMs / 1000)
+        } else {
+          setServerRescueCooldownLeft(0)
+        }
+        rescueAccum = 0
+      } else if (rescueActiveRef.current) {
         rescueAccum += dt
         if (rescueAccum >= 0.08) {
           rescueAccum = 0
@@ -962,13 +1251,24 @@ export function App() {
         }
 
         if (closeBtnPnlRef.current && activeId && activeRoom && activeRoom.status === 'active') {
-          const activePos = m.player.positions[activeId]
-          if (activePos) {
-            const liveVal = calcPositionValue(activePos, display && activeDef ? display.price / activeDef.basePrice : activeRoom.mult)
-            const livePnl = liveVal - activePos.stake
-            const roundedPnl = Math.round(livePnl)
-            closeBtnPnlRef.current.textContent = formatSignedBean(livePnl)
-            closeBtnPnlRef.current.className = `cta-close-pnl tabular ${roundedPnl > 0 ? 'up' : roundedPnl < 0 ? 'down' : 'flat'}`
+          if (hasConnectedServerRef.current) {
+            const srvPos = serverPositionsRef.current.find(p => p.coinId === activeId)
+            if (srvPos && activeDef) {
+              const markPrice = display?.price ?? getRoomLivePrice(activeRoom, activeDef.basePrice)
+              const { pnl: livePnl } = calcServerPositionPnl(srvPos, markPrice)
+              const roundedPnl = Math.round(livePnl)
+              closeBtnPnlRef.current.textContent = formatSignedBean(livePnl)
+              closeBtnPnlRef.current.className = `cta-close-pnl tabular ${roundedPnl > 0 ? 'up' : roundedPnl < 0 ? 'down' : 'flat'}`
+            }
+          } else {
+            const activePos = m.player.positions[activeId]
+            if (activePos) {
+              const liveVal = calcPositionValue(activePos, display && activeDef ? display.price / activeDef.basePrice : activeRoom.mult)
+              const livePnl = liveVal - activePos.stake
+              const roundedPnl = Math.round(livePnl)
+              closeBtnPnlRef.current.textContent = formatSignedBean(livePnl)
+              closeBtnPnlRef.current.className = `cta-close-pnl tabular ${roundedPnl > 0 ? 'up' : roundedPnl < 0 ? 'down' : 'flat'}`
+            }
           }
         }
 
@@ -1008,12 +1308,74 @@ export function App() {
   }, [])
 
   const m = marketRef.current
-  const equity = calcTotalEquity(m)
+  const isServerMode = connState !== 'offline'
+  const orderDisabledReason = connState === 'reconnecting' ? '연결 복구 중...' : null
+  const activeDisplayMark = (coinId: string): number => {
+    const coin = COIN_BY_ID[coinId]
+    const rm = m.rooms[coinId]
+    if (!coin || !rm) return 0
+    if (rm.status === 'delisted') return rm.settlement?.lastTradingPrice ?? coin.basePrice * rm.mult
+    if (coinId === selectedCoinId && wsMode === 'live') {
+      const sample = playback.sample(rm, performance.now())
+      if (sample) return sample.price
+    }
+    return coin.basePrice * rm.mult
+  }
+  const equity = isServerMode && serverWallet
+    ? calcServerTotalEquity(serverWallet, serverPositions, activeDisplayMark).totalEquity
+    : calcTotalEquity(m)
   const title = playerTitle(m.player, equity)
   const latestTicker = m.globalTicker[0]
+  const showServerRescue =
+    isServerMode && !!serverWallet && serverPositions.length === 0 && serverWallet.cashBeans < 10_000
 
   const handleEnter = (coinId: string, side: TradeSide, exactStake: number) => {
     audioRef.current.unlock()
+    if (hasConnectedServerRef.current) {
+      if (connStateRef.current !== 'live') {
+        showToast('연결 복구 중입니다. 잠시 후 다시 시도해 주세요.')
+        return
+      }
+      if (orderPendingRef.current) return
+      const room = m.rooms[coinId]
+      if (!room || room.status !== 'active' || room.phase !== 'flying') {
+        showToast('상장 카운트다운 종료 후 진입할 수 있습니다.')
+        return
+      }
+      const actionKey = `open:${coinId}`
+      const idemKey = idempotencyRef.current.getOrCreate(actionKey, `${side}:${leverage}:${exactStake}`)
+      orderPendingRef.current = true
+      setOrderPending(true)
+      void openOrder({
+        coinId,
+        side,
+        leverage,
+        marginBeans: exactStake,
+        idempotencyKey: idemKey,
+        season: room.roundNum
+      })
+        .then(res => {
+          idempotencyRef.current.clear(actionKey)
+          handlersRef.current.applyServerPortfolio(res.wallet, res.positions, { receipt: res.receipt })
+          handlersRef.current.handleServerFeedback(res, true)
+          setEntrySheetOpen(false)
+          setTick(v => v + 1)
+        })
+        .catch(err => {
+          if (!idempotencyRef.current.isRetryableError(err)) {
+            idempotencyRef.current.clear(actionKey)
+          }
+          showToast(
+            err instanceof ApiError ? err.message : '네트워크 오류로 주문에 실패했어요. 다시 시도해 주세요.'
+          )
+        })
+        .finally(() => {
+          orderPendingRef.current = false
+          setOrderPending(false)
+        })
+      return
+    }
+
     const ev = enterPosition(m, coinId, side, 1, leverage, exactStake)
     if (!ev) {
       showToast(`보유 ${CURRENCY_UNIT}이 부족하거나 반대 포지션 보유 중입니다`)
@@ -1028,6 +1390,55 @@ export function App() {
 
   const handleScaleIn = (coinId: string, side: TradeSide, addRatio: number) => {
     audioRef.current.unlock()
+    if (hasConnectedServerRef.current) {
+      if (connStateRef.current !== 'live') {
+        showToast('연결 복구 중입니다. 잠시 후 다시 시도해 주세요.')
+        return
+      }
+      if (orderPendingRef.current) return
+      const room = m.rooms[coinId]
+      const wallet = serverWalletRef.current
+      const srvPos = serverPositionsRef.current.find(p => p.coinId === coinId)
+      if (!room || room.status !== 'active' || room.phase !== 'flying' || !wallet || !srvPos) return
+      const marginBeans = addRatio >= 1 ? wallet.cashBeans : Math.max(1, Math.floor(wallet.cashBeans * addRatio))
+      if (marginBeans < 1 || marginBeans > wallet.cashBeans) {
+        showToast(`보유 ${CURRENCY_UNIT}이 부족합니다`)
+        return
+      }
+      const actionKey = `add:${coinId}`
+      const idemKey = idempotencyRef.current.getOrCreate(actionKey, `${srvPos.side}:${srvPos.leverage}:${marginBeans}`)
+      orderPendingRef.current = true
+      setOrderPending(true)
+      void openOrder({
+        coinId,
+        side: srvPos.side,
+        leverage: srvPos.leverage,
+        marginBeans,
+        idempotencyKey: idemKey,
+        season: room.roundNum
+      })
+        .then(res => {
+          idempotencyRef.current.clear(actionKey)
+          handlersRef.current.applyServerPortfolio(res.wallet, res.positions, { receipt: res.receipt })
+          handlersRef.current.handleServerFeedback(res, true)
+          applyMissionResult(recordScaleIn(syncMissionDay()))
+          setTick(v => v + 1)
+        })
+        .catch(err => {
+          if (!idempotencyRef.current.isRetryableError(err)) {
+            idempotencyRef.current.clear(actionKey)
+          }
+          showToast(
+            err instanceof ApiError ? err.message : '네트워크 오류로 추가 진입에 실패했어요. 다시 시도해 주세요.'
+          )
+        })
+        .finally(() => {
+          orderPendingRef.current = false
+          setOrderPending(false)
+        })
+      return
+    }
+
     const coin = COIN_BY_ID[coinId]
     const room = m.rooms[coinId]
     const prevPos = m.player.positions[coinId]
@@ -1055,6 +1466,51 @@ export function App() {
 
   const handleExit = (coinId: string, fraction: 0.5 | 1) => {
     audioRef.current.unlock()
+    if (hasConnectedServerRef.current) {
+      if (connStateRef.current !== 'live') {
+        showToast('연결 복구 중입니다. 잠시 후 다시 시도해 주세요.')
+        return
+      }
+      if (orderPendingRef.current) return
+      const room = m.rooms[coinId]
+      const srvPos = serverPositionsRef.current.find(p => p.coinId === coinId)
+      if (!room || room.status !== 'active' || !srvPos) return
+      const mode: 'half' | 'all' = fraction < 1 ? 'half' : 'all'
+      const actionKey = `close:${coinId}`
+      const idemKey = idempotencyRef.current.getOrCreate(actionKey, `${mode}:${srvPos.id}:${srvPos.marginBeans}`)
+      orderPendingRef.current = true
+      setOrderPending(true)
+      void closeOrder({
+        coinId,
+        mode,
+        idempotencyKey: idemKey,
+        season: room.roundNum
+      })
+        .then(res => {
+          idempotencyRef.current.clear(actionKey)
+          handlersRef.current.applyServerPortfolio(res.wallet, res.positions, { receipt: res.receipt })
+          handlersRef.current.handleServerFeedback(res, true)
+          if (res.receipt) {
+            applyMissionResult(recordExitOutcome(syncMissionDay(), res.receipt.realizedPnl))
+          }
+          if (mode === 'all') setManageSheetOpen(false)
+          setTick(v => v + 1)
+        })
+        .catch(err => {
+          if (!idempotencyRef.current.isRetryableError(err)) {
+            idempotencyRef.current.clear(actionKey)
+          }
+          showToast(
+            err instanceof ApiError ? err.message : '네트워크 오류로 청산에 실패했어요. 다시 시도해 주세요.'
+          )
+        })
+        .finally(() => {
+          orderPendingRef.current = false
+          setOrderPending(false)
+        })
+      return
+    }
+
     const ev = exitPosition(m, coinId, fraction)
     playEvent(ev, coinId)
     if (ev) {
@@ -1080,21 +1536,52 @@ export function App() {
     setOrderSheetOpen(true)
   }
 
-  const handleSaveOrders = (tpInput: string, slInput: string) => {
-    if (!selectedCoinId) return
+  const handleSaveOrders = async (tpInput: string, slInput: string): Promise<boolean> => {
+    if (!selectedCoinId) return false
     const tpParsed = parseOrderInput(tpInput)
     const slParsed = parseOrderInput(slInput)
     if (tpParsed === 'invalid' || slParsed === 'invalid') {
       showToast(`예약가는 0${CURRENCY_UNIT}보다 큰 숫자로 입력해 주세요.`)
-      return
+      return false
     }
+
+    if (hasConnectedServerRef.current) {
+      if (connStateRef.current !== 'live') {
+        showToast('연결 복구 중입니다. 잠시 후 다시 시도해 주세요.')
+        return false
+      }
+      if (orderPendingRef.current) return false
+      orderPendingRef.current = true
+      setOrderPending(true)
+      try {
+        const res = await updatePositionTpSl(selectedCoinId, {
+          tpPrice: tpParsed,
+          slPrice: slParsed
+        })
+        handlersRef.current.applyServerPortfolio(res.wallet, res.positions, { receipt: res.receipt })
+        handlersRef.current.handleServerFeedback(res, true)
+        if (slParsed !== null) applyMissionResult(recordSlSet(syncMissionDay()))
+        setOrderSheetOpen(false)
+        setTick(v => v + 1)
+        return true
+      } catch (err) {
+        showToast(
+          err instanceof ApiError ? err.message : '예약 저장 중 오류가 발생했어요. 다시 시도해 주세요.'
+        )
+        return false
+      } finally {
+        orderPendingRef.current = false
+        setOrderPending(false)
+      }
+    }
+
     const res = setPositionOrders(m, selectedCoinId, {
       takeProfitPrice: tpParsed,
       stopLossPrice: slParsed
     })
     if (!res.ok) {
       showToast(res.error)
-      return
+      return false
     }
     triggerHaptic('tap', mutedRef.current)
     if (slParsed !== null) applyMissionResult(recordSlSet(syncMissionDay()))
@@ -1105,6 +1592,7 @@ export function App() {
       showToast('자동 청산 예약 (TP/SL)이 저장되었습니다.')
     }
     setTick(v => v + 1)
+    return true
   }
 
   const handleClaimMission = (id: MissionId) => {
@@ -1113,6 +1601,11 @@ export function App() {
     missionStateRef.current = res.state
     setMissionState(res.state)
     saveStorage(MISSIONS_KEY, JSON.stringify(res.state))
+    if (hasConnectedServerRef.current) {
+      showToast('실시간 모드에서는 미션 달성 기록만 저장됩니다.')
+      setTick(v => v + 1)
+      return
+    }
     m.player.cash += res.reward
     audioRef.current.unlock()
     audioRef.current.profit(true)
@@ -1122,19 +1615,80 @@ export function App() {
     setTick(v => v + 1)
   }
 
-  const handleClearAllOrders = () => {
-    if (!selectedCoinId) return
+  const handleClearAllOrders = async (): Promise<boolean> => {
+    if (!selectedCoinId) return false
+    if (hasConnectedServerRef.current) {
+      if (connStateRef.current !== 'live') {
+        showToast('연결 복구 중입니다. 잠시 후 다시 시도해 주세요.')
+        return false
+      }
+      if (orderPendingRef.current) return false
+      orderPendingRef.current = true
+      setOrderPending(true)
+      try {
+        const res = await updatePositionTpSl(selectedCoinId, { tpPrice: null, slPrice: null })
+        handlersRef.current.applyServerPortfolio(res.wallet, res.positions, { receipt: res.receipt })
+        setOrderSheetOpen(false)
+        showToast('자동 청산 예약을 모두 해제했습니다.')
+        setTick(v => v + 1)
+        return true
+      } catch (err) {
+        showToast(
+          err instanceof ApiError ? err.message : '예약 해제 중 오류가 발생했어요.'
+        )
+        return false
+      } finally {
+        orderPendingRef.current = false
+        setOrderPending(false)
+      }
+    }
+
     const res = setPositionOrders(m, selectedCoinId, {
       takeProfitPrice: null,
       stopLossPrice: null
     })
     if (!res.ok) {
       showToast(res.error)
-      return
+      return false
     }
     setOrderSheetOpen(false)
     showToast('자동 청산 예약을 모두 해제했습니다.')
     setTick(v => v + 1)
+    return true
+  }
+
+  const handleServerRescue = () => {
+    if (!hasConnectedServerRef.current) return
+    if (connStateRef.current !== 'live') {
+      showToast('연결 복구 중입니다. 잠시 후 다시 시도해 주세요.')
+      return
+    }
+    if (rescuePendingRef.current || serverRescueCooldownLeft > 0) return
+    audioRef.current.unlock()
+    const wallet = serverWalletRef.current
+    const actionKey = 'rescue'
+    const idemKey = idempotencyRef.current.getOrCreate(actionKey, `rescue:${wallet?.rescueCount ?? 0}`)
+    rescuePendingRef.current = true
+    setRescuePending(true)
+    void requestWalletRescue(idemKey)
+      .then(res => {
+        idempotencyRef.current.clear(actionKey)
+        handlersRef.current.applyServerPortfolio(res.wallet, res.positions, { receipt: res.receipt })
+        handlersRef.current.handleServerFeedback(res, true)
+        setTick(v => v + 1)
+      })
+      .catch(err => {
+        if (!idempotencyRef.current.isRetryableError(err)) {
+          idempotencyRef.current.clear(actionKey)
+        }
+        showToast(
+          err instanceof ApiError ? err.message : '네트워크 오류로 파산 복구에 실패했어요.'
+        )
+      })
+      .finally(() => {
+        rescuePendingRef.current = false
+        setRescuePending(false)
+      })
   }
 
   const handleRescueTap = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -1306,34 +1860,37 @@ export function App() {
   const handleSaveNick = (e: React.FormEvent) => {
     e.preventDefault()
     const cleaned = sanitizeNickname(nickname, '익명개미')
+    if (hasConnectedServerRef.current) {
+      void updateProfile(cleaned)
+        .then(acc => {
+          const saved = sanitizeNickname(acc.nickname, '익명개미')
+          setNickname(saved)
+          m.player.nickname = saved
+          saveStorage(NICK_KEY, saved)
+          setNickSaved(true)
+          refreshServerLeaderboard()
+          showToast(`닉네임 "${saved}" 저장 완료`)
+        })
+        .catch(err => {
+          showToast(err instanceof ApiError ? err.message : '닉네임 저장에 실패했어요.')
+        })
+      return
+    }
     setNickname(cleaned)
     m.player.nickname = cleaned
     saveStorage(NICK_KEY, cleaned)
     setNickSaved(true)
     syncScoreNow(cleaned)
-    if (wsMode === 'live') {
-      void updateProfile(cleaned).catch(() => {})
-    }
     showToast(`닉네임 "${cleaned}" 저장 완료`)
   }
 
   const handleResetAccount = () => {
-    const nick = sanitizeNickname(nickname, '익명개미')
-    if (wsConnectedRef.current) {
-      const m = marketRef.current
-      m.player.cash = INITIAL_SEED
-      m.player.positions = {}
-      m.player.realizedPnl = 0
-      m.player.wins = 0
-      m.player.losses = 0
-      m.player.maxMult = 1
-      m.player.betrayals = 0
-      m.player.bankruptcies = 0
-      m.player.tradeLog = []
-      m.player.nickname = nick
-    } else {
-      marketRef.current = createMarket(nick)
+    if (hasConnectedServerRef.current) {
+      showToast('실시간 모드에서는 계좌를 초기화할 수 없어요.')
+      return
     }
+    const nick = sanitizeNickname(nickname, '익명개미')
+    marketRef.current = createMarket(nick)
     seenNotifIdsRef.current.clear()
     seenLiqIdsRef.current.clear()
     seenTradeLogIdsRef.current.clear()
@@ -1390,11 +1947,17 @@ export function App() {
             <span>{COPY.brandName}</span>
           </div>
           <span
-            className={`conn-pill ${wsMode}`}
-            title={wsMode === 'live' ? '실시간 공용 서버 연결됨' : '로컬 시뮬레이션 모드'}
+            className={`conn-pill ${connState}`}
+            title={
+              connState === 'live'
+                ? '실시간 공용 서버 연결됨'
+                : connState === 'reconnecting'
+                  ? '서버 연결 복구 중'
+                  : '로컬 시뮬레이션 모드'
+            }
           >
             <span className="conn-dot" aria-hidden="true" />
-            {wsMode === 'live' ? 'LIVE' : '로컬'}
+            {connState === 'live' ? 'LIVE' : connState === 'reconnecting' ? '복구 중' : '로컬'}
           </span>
         </div>
         <div className="header-actions">
@@ -1713,6 +2276,9 @@ export function App() {
                 displayedPrice={displayedPrice}
                 selectedPos={selectedPos}
                 isSelectedDelisted={isSelectedDelisted}
+                isServerMode={isServerMode}
+                serverRecentTrades={serverRecentTrades}
+                orderDisabled={orderPending || connState === 'reconnecting'}
                 orderFilter={orderFilter}
                 setOrderFilter={setOrderFilter}
                 posDetailsOpen={posDetailsOpen}
@@ -1791,17 +2357,19 @@ export function App() {
                     <button
                       type="button"
                       className="cta-manage-btn"
+                      disabled={orderPending || connState === 'reconnecting'}
                       onClick={() => setManageSheetOpen(true)}
                     >
-                      포지션 관리
-                      {hasOrder && <span className="cta-active-dot" aria-label="예약 설정됨" />}
+                      {connState === 'reconnecting' ? '연결 복구 중...' : '포지션 관리'}
+                      {hasOrder && connState === 'live' && <span className="cta-active-dot" aria-label="예약 설정됨" />}
                     </button>
                     <button
                       type="button"
                       className="cta-close-btn"
+                      disabled={orderPending || connState === 'reconnecting'}
                       onClick={() => handleExit(selectedCoin.id, 1)}
                     >
-                      <span>{COPY.exitAllBtn}</span>
+                      <span>{orderPending ? '처리 중...' : connState === 'reconnecting' ? '연결 복구 중...' : COPY.exitAllBtn}</span>
                       <span ref={closeBtnPnlRef} className={`cta-close-pnl tabular ${pnlTone}`}>
                         {pnlText}
                       </span>
@@ -1813,9 +2381,10 @@ export function App() {
               <button
                 type="button"
                 className="cta-enter-btn"
+                disabled={orderPending || connState === 'reconnecting'}
                 onClick={() => setEntrySheetOpen(true)}
               >
-                진입하기
+                {connState === 'reconnecting' ? '연결 복구 중...' : '진입하기'}
               </button>
             )}
           </div>
@@ -1845,6 +2414,9 @@ export function App() {
               m={m}
               equity={equity}
               title={title}
+              isServerMode={isServerMode}
+              serverWallet={serverWallet}
+              serverRecentTrades={serverRecentTrades}
               openRoom={openRoom}
               handleResetAccount={handleResetAccount}
               syncScoreNow={syncScoreNow}
@@ -1864,6 +2436,13 @@ export function App() {
               rankTab={rankTab}
               setRankTab={setRankTab}
               traderId={traderIdRef.current}
+              isServerMode={isServerMode}
+              serverLeaderboard={serverLeaderboard}
+              serverLeaderboardLoading={serverLeaderboardLoading}
+              myPublicId={myPublicId}
+              myEquity={equity}
+              myWallet={serverWallet}
+              onRefreshServerLeaderboard={refreshServerLeaderboard}
             />
           )}
 
@@ -1932,11 +2511,20 @@ export function App() {
         <EntrySheet
           selectedCoin={selectedCoin}
           selectedRoom={selectedRoom}
+          displayedPrice={displayedPrice}
           cash={m.player.cash}
           entryMode={entryMode}
           setEntryMode={setEntryMode}
           leverage={leverage}
           setLeverage={setLeverage}
+          pending={orderPending}
+          disabledReason={
+            connState === 'reconnecting'
+              ? '연결 복구 중...'
+              : isServerMode && selectedRoom.phase === 'countdown'
+                ? '상장 대기 중입니다.'
+                : null
+          }
           handleEnter={handleEnter}
           triggerTap={() => triggerHaptic('tap', mutedRef.current)}
           onClose={() => setEntrySheetOpen(false)}
@@ -1948,8 +2536,11 @@ export function App() {
         <ManageSheet
           selectedCoin={selectedCoin}
           selectedRoom={selectedRoom}
+          displayedPrice={displayedPrice}
           selectedPos={selectedPos}
           cash={m.player.cash}
+          pending={orderPending}
+          disabledReason={orderDisabledReason}
           handleScaleIn={handleScaleIn}
           handleExit={handleExit}
           openOrderSheet={openOrderSheet}
@@ -1962,7 +2553,10 @@ export function App() {
         <OrderSheet
           selectedCoin={selectedCoin}
           selectedRoom={selectedRoom}
+          displayedPrice={displayedPrice}
           selectedPos={selectedPos}
+          pending={orderPending}
+          disabledReason={orderDisabledReason}
           handleSaveOrders={handleSaveOrders}
           handleClearAllOrders={handleClearAllOrders}
           onClose={() => setOrderSheetOpen(false)}
@@ -2013,8 +2607,64 @@ export function App() {
         />
       )}
 
-      {/* 5-Second Bankruptcy Rescue Modal */}
-      {rescueOpen && (
+      {/* Server-Authoritative Bankruptcy Rescue Modal (20만콩 / 5초 쿨타임) */}
+      {showServerRescue && (
+        <div className="modal-backdrop">
+          <div className="rescue-card">
+            <h2>파산 구제 센터</h2>
+            <p>
+              보유 {CURRENCY_UNIT}이 1만{CURRENCY_UNIT} 미만이고 열린 포지션이 없습니다.<br />
+              서버 검증 후 <strong>20만{CURRENCY_UNIT}</strong>이 지급됩니다.
+              <br />
+              <span className="color-gold small-tag">(5초 쿨타임 적용)</span>
+            </p>
+            <div className="rescue-timer">
+              <div
+                style={{
+                  width: `${Math.max(0, Math.min(100, ((RESCUE_DURATION_SEC - serverRescueCooldownLeft) / RESCUE_DURATION_SEC) * 100))}%`
+                }}
+              />
+            </div>
+            <div className="rescue-actions">
+              <button
+                type="button"
+                className="rescue-tap-btn tabular"
+                disabled={rescuePending || connState !== 'live' || serverRescueCooldownLeft > 0}
+                onClick={handleServerRescue}
+              >
+                {rescuePending
+                  ? '지급 처리 중...'
+                  : connState !== 'live'
+                    ? '연결 복구 중...'
+                    : serverRescueCooldownLeft > 0
+                      ? '쿨타임 대기 중'
+                      : `20만${CURRENCY_UNIT} 복구 받기`}
+                <small>
+                  {serverRescueCooldownLeft > 0
+                    ? `${serverRescueCooldownLeft.toFixed(1)}초 후 가능`
+                    : '5초 쿨타임 · 즉시 지급'}
+                </small>
+              </button>
+              <button
+                type="button"
+                className="rescue-ad-btn"
+                onClick={() => showToast('광고 보고 2배 복구 기능은 준비 중입니다!')}
+              >
+                광고 보고 2배 복구
+                <small>(준비중)</small>
+              </button>
+            </div>
+            <div className="tabular rescue-left">
+              {serverRescueCooldownLeft > 0
+                ? `재요청 가능까지 ${serverRescueCooldownLeft.toFixed(1)}초`
+                : '지금 바로 복구를 요청할 수 있습니다'}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Offline Fallback 5-Second Bankruptcy Rescue Modal */}
+      {!isServerMode && rescueOpen && (
         <div className="modal-backdrop">
           <div className="rescue-card">
             <h2>파산 구제 센터</h2>

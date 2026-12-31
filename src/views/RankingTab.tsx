@@ -1,6 +1,8 @@
-import { type MarketState } from '../engine'
-import { formatBean } from '../currency'
+import { INITIAL_SEED, type MarketState } from '../engine'
+import { type LeaderboardResponse, type WalletDto } from '../api'
+import { formatBean, formatSignedPercent } from '../currency'
 import { NICKNAME_MAX_LEN, type LeaderboardStats } from '../leaderboard'
+import { formatSignedBean } from '../uiFormat'
 
 export type RankSubTab = 'equity' | 'betray' | 'hanriver'
 
@@ -13,8 +15,15 @@ type Props = {
   setNickSaved: (saved: boolean) => void
   handleSaveNick: (event: React.FormEvent) => void
   rankTab: RankSubTab
-  setRankTab: (tab:RankSubTab)=>void
+  setRankTab: (tab: RankSubTab) => void
   traderId: string
+  isServerMode?: boolean
+  serverLeaderboard?: LeaderboardResponse | null
+  serverLeaderboardLoading?: boolean
+  myPublicId?: string
+  myEquity?: number
+  myWallet?: WalletDto | null
+  onRefreshServerLeaderboard?: () => void
 }
 
 export function RankingTab({
@@ -27,8 +36,126 @@ export function RankingTab({
   handleSaveNick,
   rankTab,
   setRankTab,
-  traderId
+  traderId,
+  isServerMode = false,
+  serverLeaderboard = null,
+  serverLeaderboardLoading = false,
+  myPublicId = '',
+  myEquity = 0,
+  myWallet = null,
+  onRefreshServerLeaderboard
 }: Props) {
+  if (isServerMode) {
+    const rankings = serverLeaderboard?.rankings ?? []
+    const myRank = serverLeaderboard?.myRank ?? null
+    const myServerEntry = myPublicId ? rankings.find(r => r.publicId === myPublicId) : undefined
+    const displayEquity = myServerEntry?.totalEquity ?? myEquity
+    const displayUnrealized = myServerEntry?.unrealizedPnl ?? (myWallet ? myEquity - myWallet.cashBeans : 0)
+    const displayReturn = myServerEntry?.returnRate ?? ((displayEquity - INITIAL_SEED) / INITIAL_SEED) * 100
+    const displayWinRate = myServerEntry?.winRate ?? (
+      myWallet
+        ? (myWallet.winCount / Math.max(1, myWallet.winCount + myWallet.lossCount)) * 100
+        : 0
+    )
+
+    return (
+      <>
+        <div className="section-card">
+          <div className="rank-head-row">
+            <h3>실시간 랭킹 · 실제 유저</h3>
+            <button
+              type="button"
+              className="rank-refresh-btn"
+              disabled={serverLeaderboardLoading}
+              onClick={onRefreshServerLeaderboard}
+            >
+              {serverLeaderboardLoading ? '갱신 중...' : '새로고침'}
+            </button>
+          </div>
+          <form className="nick-form" onSubmit={handleSaveNick}>
+            <input
+              type="text"
+              maxLength={NICKNAME_MAX_LEN}
+              value={nickname}
+              onChange={e => {
+                setNickname(e.target.value)
+                setNickSaved(false)
+              }}
+              placeholder="닉네임 (최대 12자)"
+            />
+            <button type="submit">{nickSaved ? '저장됨' : '저장'}</button>
+          </form>
+
+          <div className="rank-my-card tabular">
+            <div className="rank-my-main">
+              <div className="rank-my-left">
+                <span className="rank-my-badge">
+                  {myRank != null ? `${myRank}위` : '집계 중'}
+                </span>
+                <div className="rank-user">
+                  <div className="rank-name">
+                    {nickname} <span className="color-gold small-tag">(나)</span>
+                  </div>
+                  <div className="rank-sub">
+                    수익률{' '}
+                    <span className={displayReturn >= 0 ? 'color-up' : 'color-down'}>
+                      {formatSignedPercent(displayReturn, 1)}
+                    </span>
+                    {' · '}승률 {displayWinRate.toFixed(0)}%
+                  </div>
+                </div>
+              </div>
+              <div className="rank-score">
+                <span className="color-gold">{formatBean(displayEquity)}</span>
+                <div className={`rank-sub ${displayUnrealized >= 0 ? 'color-up' : 'color-down'}`}>
+                  평가 {formatSignedBean(displayUnrealized)}
+                </div>
+              </div>
+            </div>
+            {myRank != null && myRank > 50 && (
+              <div className="rank-my-note">현재 상위 50위 밖 · 총 자산 기준 실시간 집계</div>
+            )}
+          </div>
+        </div>
+
+        <div className="section-card">
+          <h3>TOP 50</h3>
+          {serverLeaderboardLoading && rankings.length === 0 ? (
+            <div className="muted-empty center-pad">실제 유저 랭킹을 불러오는 중입니다...</div>
+          ) : rankings.length === 0 ? (
+            <div className="muted-empty center-pad">아직 집계된 유저가 없습니다.</div>
+          ) : (
+            rankings.map(entry => {
+              const isMe = !!myPublicId && entry.publicId === myPublicId
+              return (
+                <div key={entry.publicId} className={`rank-item${isMe ? ' is-me' : ''}`}>
+                  <span className={`rank-num tabular${entry.rank <= 3 ? ' top' : ''}`}>
+                    {entry.rank}
+                  </span>
+                  <div className="rank-user">
+                    <div className="rank-name">
+                      {entry.nickname}{' '}
+                      {isMe && <span className="color-gold small-tag">(나)</span>}
+                    </div>
+                    <div className="rank-title tabular">
+                      가용 {formatBean(entry.cashBeans)} · 승률 {entry.winRate.toFixed(0)}%
+                    </div>
+                  </div>
+                  <div className="rank-score tabular">
+                    <span className="color-gold">{formatBean(entry.totalEquity)}</span>
+                    <div className={`rank-sub ${entry.returnRate >= 0 ? 'color-up' : 'color-down'}`}>
+                      {formatSignedPercent(entry.returnRate, 1)}
+                    </div>
+                  </div>
+                </div>
+              )
+            })
+          )}
+        </div>
+      </>
+    )
+  }
+
   const rankList = stats
     ? rankTab === 'equity'
       ? stats.topEquity
