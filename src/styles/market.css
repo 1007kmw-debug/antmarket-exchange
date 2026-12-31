@@ -1,0 +1,730 @@
+/* Lobby Scroll Body */
+.scroll-area {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 12px 92px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.scroll-area::-webkit-scrollbar {
+  display: none;
+}
+
+.equity-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 13px;
+  margin-bottom: 10px;
+}
+
+.equity-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.equity-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.equity-value {
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+
+.equity-pnl {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.equity-pnl.up { color: var(--up-text); background: var(--up-soft); }
+.equity-pnl.down { color: var(--down-text); background: var(--down-soft); }
+
+.equity-sub {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.equity-sub > span {
+  white-space: nowrap;
+}
+
+.equity-sub > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.market-subtabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--pill);
+}
+
+.subtab-btn {
+  border: none;
+  border-radius: 7px;
+  padding: 6px 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.subtab-btn.active {
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+}
+
+.filter-bar {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 7px;
+}
+
+.filter-chip {
+  flex: 1;
+  padding: 6px 3px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.filter-chip.active {
+  background: var(--brand-gold-soft);
+  border-color: var(--brand-gold-border);
+  color: var(--brand-gold);
+}
+
+.market-header {
+  display: grid;
+  grid-template-columns: 1.56fr 0.54fr 0.86fr 0.98fr;
+  padding: 5px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+
+.market-header span:nth-child(n + 2) { text-align: right; }
+
+.market-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.coin-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1.56fr 0.54fr 0.86fr 0.98fr;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 4px;
+  border: none;
+  border-bottom: 1px solid var(--line-soft);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fav-star-btn {
+  width: 22px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.fav-star-btn.active {
+  color: var(--brand-gold);
+}
+
+/* Coin Switcher Sheet */
+.switcher-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 55dvh;
+  overflow-y: auto;
+}
+
+.switcher-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--pill);
+  cursor: pointer;
+}
+
+.switcher-row.current {
+  border-color: var(--brand-gold-border);
+  background: var(--brand-gold-soft);
+}
+
+.switcher-row.delisted {
+  opacity: 0.72;
+}
+
+.switcher-emoji {
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.switcher-name-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.switcher-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.switcher-price-col {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.switcher-price {
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+/* Daily Missions Strip & Sheet */
+.mission-strip-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  margin-bottom: 9px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.mission-strip-btn.has-reward {
+  border-color: var(--brand-gold-border);
+  background: var(--brand-gold-soft);
+}
+
+.mission-strip-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+
+.mission-strip-left svg {
+  color: var(--brand-gold);
+}
+
+.mission-strip-count {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.mission-strip-cta {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.mission-strip-cta.ready {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--brand-gold);
+  color: var(--brand-gold-fg);
+}
+
+.mission-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 55dvh;
+  overflow-y: auto;
+}
+
+.mission-card {
+  padding: 10px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--pill);
+}
+
+.mission-card.ready {
+  border-color: var(--brand-gold-border);
+  background: var(--brand-gold-soft);
+}
+
+.mission-card.claimed {
+  opacity: 0.65;
+}
+
+.mission-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.mission-card-top strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 900;
+}
+
+.mission-card-top p {
+  margin: 2px 0 0;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.mission-reward {
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--brand-gold);
+  white-space: nowrap;
+}
+
+.mission-card-foot {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mission-bar-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mission-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.mission-bar div {
+  height: 100%;
+  background: var(--brand-gold);
+  border-radius: 999px;
+}
+
+.mission-prog {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.mission-claim-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.mission-claim-btn.ready {
+  border-color: var(--brand-gold);
+  background: var(--brand-gold);
+  color: var(--brand-gold-fg);
+}
+
+.coin-row.delisted { opacity: 0.72; }
+.coin-row:active { background: var(--surface); }
+
+.coin-info {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.coin-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.coin-names { min-width: 0; }
+
+.coin-name {
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.coin-sub {
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hold-dot {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.hold-dot.long { background: var(--up-soft); color: var(--up-text); }
+.hold-dot.short { background: var(--down-soft); color: var(--down-text); }
+
+.spark-wrap { display: flex; justify-content: flex-end; align-items: center; }
+.price-col { text-align: right; min-width: 0; }
+.price-krw { font-size: 12px; font-weight: 800; white-space: nowrap; }
+.price-krw.up { color: var(--up-text); }
+.price-krw.down { color: var(--down-text); }
+.price-krw.hot { color: var(--brand-gold); }
+.price-krw.muted { color: var(--muted); }
+.price-mult { font-size: 10px; color: var(--muted); margin-top: 1px; }
+
+.chg-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chg-pill {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.chg-pill.up { background: var(--up-soft); color: var(--up-text); }
+.chg-pill.down { background: var(--down-soft); color: var(--down-text); }
+.chg-pill.hot { background: var(--brand-gold-soft); color: var(--brand-gold); }
+.chg-pill.wait { background: var(--pill); color: var(--text-2); border: 1px solid var(--line); }
+.chg-pill.delisted {
+  font-size: 9px;
+  background: var(--up-soft);
+  color: var(--up-text);
+  border: 1px solid rgba(240, 68, 82, 0.35);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rider-count { font-size: 9.5px; color: var(--muted); white-space: nowrap; }
+
+.market-hint {
+  margin-top: 9px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+/* Graveyard & Upcoming */
+.graveyard-list,
+.upcoming-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.graveyard-card,
+.upcoming-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 11px;
+}
+
+.graveyard-head,
+.upcoming-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.graveyard-head strong { font-size: 13px; font-weight: 900; }
+
+.season-chip {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--pill);
+  color: var(--text-2);
+}
+
+.graveyard-metrics {
+  display: grid;
+  grid-template-columns: 0.9fr 0.8fr 1.3fr;
+  gap: 6px;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.graveyard-metrics span { display: block; font-size: 9.5px; color: var(--muted); }
+.graveyard-metrics strong {
+  display: block;
+  font-size: 11px;
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.graveyard-metrics .right { text-align: right; }
+
+.graveyard-my {
+  margin-top: 6px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.graveyard-my.up { background: var(--up-soft); color: var(--up-text); }
+.graveyard-my.down { background: var(--down-soft); color: var(--down-text); }
+
+.upcoming-lock {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--pill);
+  border: 1px dashed var(--line);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.upcoming-eta {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--brand-gold-soft);
+  color: var(--brand-gold);
+  white-space: nowrap;
+}
+
+.upcoming-rumor {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+/* Generic Cards */
+.open-pos-item {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--pill);
+  border-radius: 10px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  color: var(--text);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.open-pos-item:last-child { margin-bottom: 0; }
+.open-pos-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+.open-pos-meta { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--text-2); }
+
+.section-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+
+.section-card h3 {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  font-weight: 900;
+  color: var(--brand-gold);
+}
+
+.portfolio-title { font-size: 14.5px; font-weight: 900; margin-bottom: 10px; }
+.portfolio-actions { display: flex; flex-direction: column; gap: 8px; }
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.stat-cell {
+  background: var(--pill);
+  border-radius: 10px;
+  padding: 9px 10px;
+}
+
+.stat-cell span { display: block; font-size: 10.5px; color: var(--muted); }
+.stat-cell strong { display: block; font-size: 13.5px; font-weight: 900; margin-top: 2px; }
+
+.log-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 12px;
+}
+
+.log-item:last-child { border-bottom: none; }
+.log-sub { font-size: 10.5px; color: var(--muted); }
+
+.nick-form {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.nick-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+
+.nick-form input:focus { border-color: var(--brand-gold); }
+
+.nick-form button {
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--brand-gold-border);
+  background: var(--brand-gold-soft);
+  color: var(--brand-gold);
+  font-size: 12.5px;
+  font-weight: 900;
+}
+
+.rank-summary { font-size: 11.5px; color: var(--text-2); }
+
+.rank-queue-line {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--pill);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.rank-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 8px;
+  border-radius: 10px;
+  background: var(--pill);
+  margin-bottom: 6px;
+  border: 1px solid transparent;
+}
+
+.rank-item.is-me { border-color: var(--brand-gold-border); background: var(--brand-gold-soft); }
+.rank-num { width: 24px; text-align: center; font-weight: 900; font-size: 13.5px; color: var(--muted); }
+.rank-num.top { color: var(--brand-gold); }
+.rank-user { flex: 1; min-width: 0; }
+.rank-name { font-size: 13px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-title, .rank-sub { font-size: 10px; color: var(--muted); }
+.rank-score { text-align: right; font-size: 12.5px; font-weight: 900; }
+
+.perk-row {
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--pill);
+  margin-bottom: 7px;
+  border: 1px solid var(--line);
+}
+
+.perk-row.unlocked { border-color: rgba(18, 184, 134, 0.5); background: var(--emerald-soft); }
+.perk-title { font-size: 13px; font-weight: 900; }
+.perk-ok { color: var(--emerald-text); font-size: 10.5px; margin-left: 4px; }
+.perk-desc { font-size: 11.5px; color: var(--text-2); margin-top: 3px; }

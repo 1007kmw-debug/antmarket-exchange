@@ -1,0 +1,206 @@
+import {
+  kstTodayKey,
+  validateTraderPayload,
+  type LeaderboardStats,
+  type SubmitTraderResponse,
+  type TraderEntry
+} from '../src/leaderboard'
+
+interface D1Result<T = Record<string, unknown>> {
+  results: T[]
+  success: boolean
+}
+
+interface D1PreparedStatement {
+  bind(...values: unknown[]): D1PreparedStatement
+  first<T = Record<string, unknown>>(): Promise<T | null>
+  all<T = Record<string, unknown>>(): Promise<D1Result<T>>
+  run(): Promise<D1Result>
+}
+
+interface D1Database {
+  prepare(query: string): D1PreparedStatement
+}
+
+interface AssetsFetcher {
+  fetch(request: Request): Promise<Response>
+}
+
+interface Env {
+  DB: D1Database
+  ASSETS: AssetsFetcher
+}
+
+type TraderRow = {
+  id: string
+  day_key: string
+  nickname: string
+  equity: number
+  max_mult: number
+  betrayals: number
+  bankruptcies: number
+  title: string
+  updated_at: string
+}
+
+const RATE_LIMIT_MAX = 30
+const RATE_LIMIT_WINDOW_MS = 60_000
+const ipHits = new Map<string, number[]>()
+
+function checkRateLimit(request: Request, nowMs = Date.now()): boolean {
+  const ip =
+    request.headers.get('cf-connecting-ip') ||
+    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    'unknown'
+  const recent = (ipHits.get(ip) ?? []).filter(ts => nowMs - ts < RATE_LIMIT_WINDOW_MS)
+  if (recent.length >= RATE_LIMIT_MAX) {
+    ipHits.set(ip, recent)
+    return false
+  }
+  recent.push(nowMs)
+  ipHits.set(ip, recent)
+  if (ipHits.size > 500) {
+    for (const [k, v] of ipHits) {
+      const f = v.filter(ts => nowMs - ts < RATE_LIMIT_WINDOW_MS)
+      if (f.length) ipHits.set(k, f)
+      else ipHits.delete(k)
+    }
+  }
+  return true
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store'
+    }
+  })
+}
+
+function mapRow(r: TraderRow): TraderEntry {
+  return {
+    id: r.id,
+    dayKey: r.day_key,
+    nickname: r.nickname,
+    equity: r.equity,
+    maxMult: r.max_mult,
+    betrayals: r.betrayals,
+    bankruptcies: r.bankruptcies,
+    title: r.title,
+    updatedAt: r.updated_at
+  }
+}
+
+async function queryStats(db: D1Database, dayKey: string): Promise<LeaderboardStats> {
+  const [summary, eqRows, bRows, hRows] = await Promise.all([
+    db
+      .prepare(`SELECT COUNT(*) AS cnt, AVG(equity) AS avg_eq FROM traders WHERE day_key = ?`)
+      .bind(dayKey)
+      .first<{ cnt: number | null; avg_eq: number | null }>(),
+    db
+      .prepare(
+        `SELECT * FROM traders WHERE day_key = ? ORDER BY equity DESC, max_mult DESC LIMIT 20`
+      )
+      .bind(dayKey)
+      .all<TraderRow>(),
+    db
+      .prepare(
+        `SELECT * FROM traders WHERE day_key = ? AND betrayals > 0 ORDER BY betrayals DESC, equity DESC LIMIT 10`
+      )
+      .bind(dayKey)
+      .all<TraderRow>(),
+    db
+      .prepare(
+        `SELECT * FROM traders WHERE day_key = ? AND bankruptcies > 0 ORDER BY bankruptcies DESC, equity ASC LIMIT 10`
+      )
+      .bind(dayKey)
+      .all<TraderRow>()
+  ])
+  const totalTraders = Number(summary?.cnt ?? 0)
+  return {
+    dayKey,
+    totalTraders,
+    avgEquity: totalTraders > 0 ? Math.round(Number(summary?.avg_eq ?? 0)) : 0,
+    topEquity: (eqRows.results ?? []).map(mapRow),
+    topBetrayers: (bRows.results ?? []).map(mapRow),
+    topHanRiver: (hRows.results ?? []).map(mapRow),
+    source: 'live'
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url)
+    if (!url.pathname.startsWith('/api/')) {
+      return env.ASSETS.fetch(request)
+    }
+
+    if (url.pathname === '/api/stats' && request.method === 'GET') {
+      try {
+        return json(await queryStats(env.DB, kstTodayKey()))
+      } catch {
+        return json({ error: 'Database error' }, 500)
+      }
+    }
+
+    if (url.pathname === '/api/score' && request.method === 'POST') {
+      if (!checkRateLimit(request)) return json({ error: 'Too many requests' }, 429)
+      let body: unknown
+      try {
+        body = await request.json()
+      } catch {
+        return json({ error: 'Invalid JSON' }, 400)
+      }
+      const validated = validateTraderPayload(body)
+      if (!validated.ok) return json({ error: validated.error }, 400)
+
+      const d = validated.data
+      const dayKey = kstTodayKey()
+      const id = d.id || crypto.randomUUID()
+      const nowIso = new Date().toISOString()
+
+      try {
+        await env.DB
+          .prepare(
+            `INSERT INTO traders (id, day_key, nickname, equity, max_mult, betrayals, bankruptcies, title, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               day_key = excluded.day_key,
+               nickname = excluded.nickname,
+               equity = excluded.equity,
+               max_mult = excluded.max_mult,
+               betrayals = excluded.betrayals,
+               bankruptcies = excluded.bankruptcies,
+               title = excluded.title,
+               updated_at = excluded.updated_at`
+          )
+          .bind(id, dayKey, d.nickname, d.equity, d.maxMult, d.betrayals, d.bankruptcies, d.title, nowIso)
+          .run()
+
+        const [better, stats] = await Promise.all([
+          env.DB
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM traders
+               WHERE day_key = ? AND (equity > ? OR (equity = ? AND max_mult > ?))`
+            )
+            .bind(dayKey, d.equity, d.equity, d.maxMult)
+            .first<{ cnt: number | null }>(),
+          queryStats(env.DB, dayKey)
+        ])
+
+        const resp: SubmitTraderResponse = {
+          id,
+          rank: Number(better?.cnt ?? 0) + 1,
+          stats
+        }
+        return json(resp)
+      } catch {
+        return json({ error: 'Database error' }, 500)
+      }
+    }
+
+    return json({ error: 'Not found' }, 404)
+  }
+}

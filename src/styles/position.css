@@ -1,0 +1,295 @@
+/* Scrollable Tab Panels (내 포지션, 종목정보) */
+.tab-scroll-panel {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 0;
+  -webkit-overflow-scrolling: touch;
+}
+
+.tab-scroll-panel::-webkit-scrollbar {
+  display: none;
+}
+
+.panel-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px;
+}
+
+.panel-card h3 {
+  margin: 0 0 9px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.panel-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.panel-head-row h3 {
+  margin: 0;
+}
+
+.mini-filter-group {
+  display: inline-flex;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--pill);
+}
+
+.mini-filter-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.mini-filter-btn.active {
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* 내 포지션 Card & Auto Order Row */
+
+.empty-pos-card {
+  text-align: center;
+  padding: 18px 14px;
+}
+
+.empty-pos-card strong {
+  display: block;
+  font-size: 13.5px;
+  margin-bottom: 4px;
+}
+
+.empty-pos-card p {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.auto-order-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+}
+
+.auto-order-row.active {
+  border-color: rgba(18, 184, 134, 0.55);
+  background: var(--emerald-soft);
+}
+
+.auto-order-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--pill);
+  color: var(--emerald);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.auto-order-row.active .auto-order-icon {
+  background: var(--bg);
+}
+
+.auto-order-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.auto-order-copy strong {
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.auto-order-copy span {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-chevron {
+  font-size: 20px;
+  color: var(--muted);
+  line-height: 1;
+}
+
+.order-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.order-history-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.order-history-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+}
+
+.hist-type-tag {
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.hist-type-tag.long { color: var(--up-text); }
+.hist-type-tag.short { color: var(--down-text); }
+
+.order-history-right {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.order-history-right strong {
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+.order-history-right small {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* 종목정보 Range Bar & News */
+.range-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.range-track {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--pill);
+}
+
+.range-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--down), var(--brand-gold), var(--up));
+}
+
+.range-dot {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 2.5px solid var(--brand-gold);
+  transform: translate(-50%, -50%);
+}
+
+.range-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.range-labels span {
+  display: block;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.range-labels .right {
+  text-align: right;
+}
+
+.info-news-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-2);
+}
+
+.info-news-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.info-news-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex-shrink: 0;
+  background: var(--brand-gold);
+}
+
+.info-news-dot.tone-up { background: var(--up); }
+.info-news-dot.tone-down { background: var(--down); }
+.info-news-dot.tone-danger { background: var(--up); }
+
+.risk-awareness-box {
+  background: var(--orange-soft);
+  border: 1px solid rgba(234, 88, 12, 0.35);
+  border-radius: 14px;
+  padding: 11px 12px;
+  color: var(--orange-text);
+}
+
+.risk-box-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.risk-awareness-box p {
+  margin: 0 0 4px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  word-break: keep-all;
+}
+
+.risk-awareness-box p:last-child {
+  margin-bottom: 0;
+  font-size: 10.5px;
+}

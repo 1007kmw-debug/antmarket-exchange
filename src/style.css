@@ -1,0 +1,24 @@
+@import 'tailwindcss';
+@import './styles/base.css';
+@import './styles/room.css';
+@import './styles/chart.css';
+@import './styles/position.css';
+@import './styles/talk.css';
+@import './styles/settlement.css';
+@import './styles/sheets.css';
+@import './styles/positionCards.css';
+@import './styles/market.css';
+@import './styles/navigation.css';
+
+/* Fixed Disclaimer Footer (padding & height preserved verbatim) */
+.disclaimer-bar {
+  flex-shrink: 0;
+  text-align: center;
+  padding: 4px 10px max(5px, env(safe-area-inset-bottom));
+  background: var(--bg);
+  border-top: 1px solid var(--line-soft);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}

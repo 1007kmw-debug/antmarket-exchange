@@ -1,0 +1,1569 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { COIN_BY_ID } from './coins'
+import { COPY, DEFAULT_COPY_MODE } from './copy'
+import {
+  CANDLE_SEC,
+  COUNTDOWN_SEC,
+  DEFAULT_LEVERAGE,
+  INITIAL_SEED,
+  MEGAPHONE_COST,
+  RESCUE_DURATION_SEC,
+  RESCUE_TARGET_TAPS,
+  WHALE_EQUITY,
+  calcPositionValue,
+  calcTotalEquity,
+  completeRescue,
+  createMarket,
+  enterPosition,
+  exitPosition,
+  isBankrupt,
+  playerTitle,
+  setPositionOrders,
+  stepMarket,
+  triggerShill,
+  type Leverage,
+  type SimEvent,
+  type TradeSide
+} from './engine'
+import {
+  CURRENCY_UNIT,
+  formatBean,
+  formatCompactBean,
+  formatPriceBean,
+  formatSignedPercent
+} from './currency'
+import { MarketAudio } from './audio'
+import type { ChartTheme } from './ChartCanvas'
+import { type TimeframeSec } from './chartTimeframe'
+import { getRoomLivePrice } from './chartUtils'
+import { fetchLeaderboard, syncTraderScore } from './api'
+import { kstTodayKey, sanitizeNickname, type LeaderboardStats } from './leaderboard'
+import {
+  claimMissionReward,
+  normalizeDailyMissionState,
+  recordDelistSurvival,
+  recordExitOutcome,
+  recordScaleIn,
+  recordSlSet,
+  type DailyMissionState,
+  type MissionId,
+  type MissionUpdateResult
+} from './missions'
+import {
+  AlertTriangleIcon,
+  AntLogoIcon,
+  BackChevronIcon,
+  ChevronDownIcon,
+  GuideNavIcon,
+  MarketNavIcon,
+  SettingsIcon,
+  SoundIcon,
+  StarIcon,
+  ThemeIcon,
+  TrophyNavIcon,
+  WalletNavIcon
+} from './Icons'
+import { formatSignedBean, parseOrderInput } from './uiFormat'
+import { EntrySheet } from './sheets/EntrySheet'
+import { ManageSheet } from './sheets/ManageSheet'
+import { OrderSheet } from './sheets/OrderSheet'
+import { SwitcherSheet } from './sheets/SwitcherSheet'
+import { MissionSheet } from './sheets/MissionSheet'
+import { ChartTab } from './views/ChartTab'
+import { PositionTab, type OrderFilter } from './views/PositionTab'
+import { InfoTab } from './views/InfoTab'
+import { TalkTab } from './views/TalkTab'
+import { MarketTab, type MarketSubTab, type SortMode } from './views/MarketTab'
+import { PortfolioTab } from './views/PortfolioTab'
+import { RankingTab, type RankSubTab } from './views/RankingTab'
+
+type MainTab = 'market' | 'portfolio' | 'ranking' | 'perks'
+type RoomTab = 'chart' | 'position' | 'info' | 'talk'
+
+const NICK_KEY = 'rugpull.nickname'
+const TRADER_ID_KEY = 'rugpull.traderId'
+const THEME_KEY = 'rugpull.theme'
+const FAVS_KEY = 'rugpull.favorites.v1'
+const MISSIONS_KEY = 'rugpull.missions.v1'
+const NAV_GLASS_KEY = 'rugpull.navGlassTransparency.v1'
+const SIM_SPEED_KEY = 'rugpull.simSpeed.v1'
+
+type MarketSpeed = 'calm' | 'normal' | 'fast'
+const SPEED_CONFIG: Record<
+  MarketSpeed,
+  { label: string; desc: string; quoteIntervalSec: number }
+> = {
+  calm: { label: '차분', desc: '0.6초마다 현재가 갱신', quoteIntervalSec: 0.6 },
+  normal: { label: '보통', desc: '0.4초마다 현재가 갱신 · 권장', quoteIntervalSec: 0.4 },
+  fast: { label: '빠름', desc: '0.15초마다 현재가 갱신', quoteIntervalSec: 0.15 }
+}
+
+function loadMarketSpeed(): MarketSpeed {
+  try {
+    const raw = localStorage.getItem(SIM_SPEED_KEY)
+    if (raw === 'calm' || raw === 'normal' || raw === 'fast') return raw
+    return 'normal'
+  } catch {
+    return 'normal'
+  }
+}
+
+function loadNavGlassTransparency(): number {
+  try {
+    const raw = localStorage.getItem(NAV_GLASS_KEY)
+    if (raw === null || raw === '') return 45
+    const n = Number(raw)
+    if (!Number.isFinite(n)) return 45
+    return Math.max(0, Math.min(100, Math.round(n / 5) * 5))
+  } catch {
+    return 45
+  }
+}
+
+function triggerHaptic(
+  kind: 'tap' | 'order' | 'profit' | 'bigProfit' | 'loss' | 'alert',
+  muted = false
+) {
+  if (muted) return
+  try {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return
+    }
+    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return
+    const pattern =
+      kind === 'tap'
+        ? 10
+        : kind === 'order'
+          ? 18
+          : kind === 'profit'
+            ? [18, 30, 22]
+            : kind === 'bigProfit'
+              ? [22, 30, 22, 30, 35]
+              : kind === 'loss'
+                ? [35, 35, 25]
+                : [60, 40, 80]
+    navigator.vibrate(pattern)
+  } catch {}
+}
+
+function loadFavorites(): string[] {
+  try {
+    const raw = localStorage.getItem(FAVS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function loadMissionState(): DailyMissionState {
+  try {
+    const raw = localStorage.getItem(MISSIONS_KEY)
+    return normalizeDailyMissionState(raw ? JSON.parse(raw) : null, kstTodayKey())
+  } catch {
+    return normalizeDailyMissionState(null, kstTodayKey())
+  }
+}
+
+function loadStorage(key: string): string {
+  try {
+    return localStorage.getItem(key) || ''
+  } catch {
+    return ''
+  }
+}
+
+function saveStorage(key: string, val: string) {
+  try {
+    localStorage.setItem(key, val)
+  } catch {}
+}
+
+function useLazyRef<T>(create: () => T) {
+  const ref = useRef<T | null>(null)
+  if (ref.current === null) ref.current = create()
+  return ref as React.RefObject<T>
+}
+
+export function App() {
+  const initialNick = useMemo(() => sanitizeNickname(loadStorage(NICK_KEY), '익명개미'), [])
+  const initialTheme: ChartTheme = useMemo(
+    () => (loadStorage(THEME_KEY) === 'light' ? 'light' : 'dark'),
+    []
+  )
+  const initialFavs = useMemo(() => loadFavorites(), [])
+  const initialMissions = useMemo(() => loadMissionState(), [])
+
+  const marketRef = useLazyRef(() => createMarket(initialNick))
+  const audioRef = useLazyRef(() => new MarketAudio())
+  const activePointers = useLazyRef(() => new Set<number>())
+  const traderIdRef = useLazyRef(() => loadStorage(TRADER_ID_KEY))
+  const rescueActiveRef = useRef(false)
+  const rescueStartRef = useRef(0)
+  const rescueTapsRef = useRef(0)
+  const seenNotifIdsRef = useRef(new Set<string>())
+  const seenLiqIdsRef = useRef(new Set<string>())
+  const seenTradeLogIdsRef = useRef(new Set<string>())
+  const seenDelistKeysRef = useRef(new Set<string>())
+  const lastBotLiqSoundRef = useRef(0)
+  const lastFlashAtRef = useRef(0)
+  const mutedRef = useRef(false)
+  const survivalTimerRef = useRef<number | undefined>(undefined)
+  const toastQueueRef = useRef<string[]>([])
+  const toastActiveRef = useRef(false)
+  const toastTimerRef = useRef<number | undefined>(undefined)
+  const headerPriceRef = useRef<HTMLDivElement>(null)
+  const headerSubRef = useRef<HTMLDivElement>(null)
+  const closeBtnPnlRef = useRef<HTMLSpanElement>(null)
+  const lastHeroPriceRef = useRef<{ coinId: string; formatted: string; price: number } | null>(null)
+  const missionStateRef = useRef<DailyMissionState>(initialMissions)
+  const [, setTick] = useState(0)
+
+  const [theme, setTheme] = useState<ChartTheme>(initialTheme)
+  const [favorites, setFavorites] = useState<string[]>(initialFavs)
+  const [missionState, setMissionState] = useState<DailyMissionState>(initialMissions)
+  const [tab, setTab] = useState<MainTab>('market')
+  const [marketSubTab, setMarketSubTab] = useState<MarketSubTab>('active')
+  const [roomTab, setRoomTab] = useState<RoomTab>('chart')
+  const [orderFilter, setOrderFilter] = useState<OrderFilter>('all')
+  const [sort, setSort] = useState<SortMode>('all')
+  const [rankTab, setRankTab] = useState<RankSubTab>('equity')
+  const [selectedCoinId, setSelectedCoinId] = useState<string | null>(null)
+  const [timeframeSec, setTimeframeSec] = useState<TimeframeSec>(CANDLE_SEC)
+  const [entryMode, setEntryMode] = useState<'amount' | 'qty'>('amount')
+  const [posDetailsOpen, setPosDetailsOpen] = useState(false)
+  const [leverage, setLeverage] = useState<Leverage>(DEFAULT_LEVERAGE)
+  const [muted, setMuted] = useState(false)
+  const [survivalBanner, setSurvivalBanner] = useState<string | null>(null)
+  const [stats, setStats] = useState<LeaderboardStats | null>(null)
+  const [nickname, setNickname] = useState(initialNick)
+  const [nickSaved, setNickSaved] = useState(false)
+  const [rescueOpen, setRescueOpen] = useState(false)
+  const [rescueTaps, setRescueTaps] = useState(0)
+  const [rescueLeft, setRescueLeft] = useState(RESCUE_DURATION_SEC)
+  const [entrySheetOpen, setEntrySheetOpen] = useState(false)
+  const [manageSheetOpen, setManageSheetOpen] = useState(false)
+  const [orderSheetOpen, setOrderSheetOpen] = useState(false)
+  const [switcherSheetOpen, setSwitcherSheetOpen] = useState(false)
+  const [missionSheetOpen, setMissionSheetOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [navGlassTransparency, setNavGlassTransparency] = useState<number>(() => loadNavGlassTransparency())
+  const [marketSpeed, setMarketSpeed] = useState<MarketSpeed>(() => loadMarketSpeed())
+  const marketSpeedRef = useRef<MarketSpeed>(marketSpeed)
+  const [talkFilter, setTalkFilter] = useState<'all' | 'chat'>('all')
+  const [toast, setToast] = useState<string | null>(null)
+
+  const syncMissionDay = (): DailyMissionState => {
+    const normalized = normalizeDailyMissionState(missionStateRef.current, kstTodayKey())
+    if (normalized.dayKey !== missionStateRef.current.dayKey) {
+      missionStateRef.current = normalized
+      setMissionState(normalized)
+      saveStorage(MISSIONS_KEY, JSON.stringify(normalized))
+    }
+    return missionStateRef.current
+  }
+
+  const applyMissionResult = (res: MissionUpdateResult) => {
+    if (res.state !== missionStateRef.current) {
+      missionStateRef.current = res.state
+      setMissionState(res.state)
+      saveStorage(MISSIONS_KEY, JSON.stringify(res.state))
+    }
+    if (res.newlyCompleted) {
+      enqueueToast(`미션 완료! ${res.newlyCompleted.title} · +${formatBean(res.newlyCompleted.reward)}`)
+    }
+  }
+
+  const toggleFavorite = (coinId: string) => {
+    triggerHaptic('tap', mutedRef.current)
+    setFavorites(prev => {
+      const next = prev.includes(coinId) ? prev.filter(id => id !== coinId) : [...prev, coinId]
+      saveStorage(FAVS_KEY, JSON.stringify(next))
+      return next
+    })
+  }
+
+  const pumpToastQueue = () => {
+    if (toastActiveRef.current) return
+    const next = toastQueueRef.current.shift()
+    if (!next) {
+      setToast(null)
+      return
+    }
+    toastActiveRef.current = true
+    setToast(next)
+    toastTimerRef.current = window.setTimeout(() => {
+      toastActiveRef.current = false
+      pumpToastQueue()
+    }, 2100)
+  }
+
+  const enqueueToast = (msg: string) => {
+    toastQueueRef.current.push(msg)
+    if (toastQueueRef.current.length > 6) toastQueueRef.current.shift()
+    pumpToastQueue()
+  }
+
+  const showToast = (msg: string) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    toastQueueRef.current = []
+    toastActiveRef.current = true
+    setToast(msg)
+    toastTimerRef.current = window.setTimeout(() => {
+      toastActiveRef.current = false
+      pumpToastQueue()
+    }, 2100)
+  }
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme)
+    document.documentElement.setAttribute('data-copy-mode', DEFAULT_COPY_MODE)
+    saveStorage(THEME_KEY, theme)
+    const meta = document.querySelector('meta[name="theme-color"]')
+    if (meta) meta.setAttribute('content', theme === 'light' ? '#ffffff' : '#0f1218')
+  }, [theme])
+
+  const syncMissionsFromTradeLog = () => {
+    const logs = marketRef.current.player.tradeLog
+    if (logs.length === 0) return
+    const unseen = [...logs].reverse().filter(lg => !seenTradeLogIdsRef.current.has(lg.id))
+    if (unseen.length === 0) return
+    for (const lg of unseen) {
+      seenTradeLogIdsRef.current.add(lg.id)
+      if (seenTradeLogIdsRef.current.size > 200) {
+        const oldest = seenTradeLogIdsRef.current.values().next().value
+        if (oldest) seenTradeLogIdsRef.current.delete(oldest)
+      }
+      if (lg.frozenAtHalt) {
+        if (lg.pnl < 0) applyMissionResult(recordExitOutcome(syncMissionDay(), lg.pnl))
+      } else {
+        applyMissionResult(recordExitOutcome(syncMissionDay(), lg.pnl))
+      }
+    }
+  }
+
+  const clearSurvivalBanner = () => {
+    if (survivalTimerRef.current) {
+      window.clearTimeout(survivalTimerRef.current)
+      survivalTimerRef.current = undefined
+    }
+    setSurvivalBanner(null)
+  }
+
+  const showSurvivalBanner = (msg: string) => {
+    if (survivalTimerRef.current) window.clearTimeout(survivalTimerRef.current)
+    setSurvivalBanner(msg)
+    survivalTimerRef.current = window.setTimeout(() => {
+      setSurvivalBanner(null)
+      survivalTimerRef.current = undefined
+    }, 2800)
+  }
+
+  const playEvent = (ev: SimEvent | null, currentCoinId: string | null) => {
+    if (!ev) return
+    const audio = audioRef.current
+    if (ev.kind === 'order') audio.order('long')
+    else if (ev.kind === 'bigProfit') audio.profit(true)
+    else if (ev.kind === 'profit') audio.profit(false)
+    else if (ev.kind === 'loss') audio.loss()
+    else if (ev.kind === 'shill') audio.shill(false)
+    else if (ev.kind === 'paidShill') audio.shill(true)
+    else if (ev.kind === 'betrayal') {
+      audio.betrayal()
+      enqueueToast('타이밍 이탈 기록! 발언 직후 탈출')
+    } else if (ev.kind === 'shortSqueeze' && ev.coinId === currentCoinId) audio.squeeze()
+    else if (ev.kind === 'longFlush' && ev.coinId === currentCoinId) audio.longFlush()
+    else if (ev.kind === 'milestone' && ev.coinId === currentCoinId) audio.milestone(ev.value ?? 2)
+    else if (ev.kind === 'rug' && ev.coinId === currentCoinId) audio.rugpull()
+  }
+
+  const syncScoreNow = (overrideNick?: string) => {
+    const m = marketRef.current
+    const eq = calcTotalEquity(m)
+    const nick = sanitizeNickname(overrideNick ?? m.player.nickname, '익명개미')
+    m.player.nickname = nick
+    void syncTraderScore({
+      id: traderIdRef.current || undefined,
+      nickname: nick,
+      equity: eq,
+      maxMult: m.player.maxMult,
+      betrayals: m.player.betrayals,
+      bankruptcies: m.player.bankruptcies,
+      title: playerTitle(m.player, eq)
+    }).then(res => {
+      if (res.id) {
+        traderIdRef.current = res.id
+        saveStorage(TRADER_ID_KEY, res.id)
+      }
+      setStats(res.stats)
+    })
+  }
+
+  useEffect(() => {
+    void fetchLeaderboard().then(setStats)
+  }, [])
+
+  useEffect(() => {
+    if (tab === 'ranking') void fetchLeaderboard().then(setStats)
+  }, [tab])
+
+  const selectedCoinRef = useRef<string | null>(null)
+  selectedCoinRef.current = selectedCoinId
+
+  const closeAllSheets = () => {
+    setEntrySheetOpen(false)
+    setManageSheetOpen(false)
+    setOrderSheetOpen(false)
+    setSwitcherSheetOpen(false)
+    setMissionSheetOpen(false)
+    setSettingsOpen(false)
+  }
+
+  const openRoom = (coinId: string) => {
+    audioRef.current.unlock()
+    closeAllSheets()
+    clearSurvivalBanner()
+    lastHeroPriceRef.current = null
+    setPosDetailsOpen(false)
+    setRoomTab('chart')
+    setOrderFilter('all')
+    setSelectedCoinId(coinId)
+  }
+
+  // Close position-dependent sheets if position disappears or delists
+  const activePosForSheet = selectedCoinId ? marketRef.current.player.positions[selectedCoinId] : undefined
+  const activeRoomForSheet = selectedCoinId ? marketRef.current.rooms[selectedCoinId] : undefined
+  useEffect(() => {
+    if ((orderSheetOpen || manageSheetOpen) && (!activePosForSheet || activeRoomForSheet?.status !== 'active')) {
+      setOrderSheetOpen(false)
+      setManageSheetOpen(false)
+    }
+    if (entrySheetOpen && (activePosForSheet || activeRoomForSheet?.status !== 'active')) {
+      setEntrySheetOpen(false)
+    }
+  }, [orderSheetOpen, manageSheetOpen, entrySheetOpen, activePosForSheet, activeRoomForSheet?.status])
+
+  useEffect(() => {
+    marketSpeedRef.current = marketSpeed
+  }, [marketSpeed])
+
+  useEffect(() => {
+    const audio = audioRef.current
+    let last = performance.now()
+    let quoteAccum = 0
+    let rescueAccum = 0
+    let prevObservedCoinId: string | null = null
+    let prevObservedPhase: string | null = null
+    let frame = 0
+
+    const loop = (now: number) => {
+      const dt = Math.min(0.08, Math.max(0, (now - last) / 1000))
+      last = now
+      const m = marketRef.current
+
+      const curCoinId = selectedCoinRef.current
+      const heldBefore = new Set<string>(
+        Object.keys(m.player.positions).filter(id => !!m.player.positions[id])
+      )
+      const viewingDelistedNext =
+        curCoinId && m.rooms[curCoinId]?.status === 'delisted'
+          ? m.rooms[curCoinId].nextCoinId
+          : null
+
+      // Step simulation at full 60fps so ChartCanvas candlestick movement glides smoothly
+      const events = stepMarket(m, dt)
+
+      // Auto-transition seamlessly when a delisted room rotates
+      if (curCoinId && !m.rooms[curCoinId]) {
+        closeAllSheets()
+        clearSurvivalBanner()
+        lastHeroPriceRef.current = null
+        setRoomTab('chart')
+        if (viewingDelistedNext && m.rooms[viewingDelistedNext]) {
+          selectedCoinRef.current = viewingDelistedNext
+          setSelectedCoinId(viewingDelistedNext)
+          const nextDef = COIN_BY_ID[viewingDelistedNext]
+          enqueueToast(`${nextDef?.name ?? viewingDelistedNext} 신규 상장! 화면 전환`)
+        } else {
+          selectedCoinRef.current = null
+          setSelectedCoinId(null)
+        }
+      }
+
+      // Sync missions from newly settled tradeLog items (excluding frozen-halt short profits)
+      syncMissionsFromTradeLog()
+
+      for (const ev of events) {
+        if (ev.kind === 'shortSqueeze' || ev.kind === 'longFlush') {
+          if (ev.coinId === selectedCoinRef.current) {
+            playEvent(ev, selectedCoinRef.current)
+            triggerHaptic('tap', mutedRef.current)
+          }
+        } else if (ev.kind === 'botLiquidation') {
+          const liqId = ev.liquidation?.id
+          if (liqId) {
+            if (seenLiqIdsRef.current.has(liqId)) continue
+            seenLiqIdsRef.current.add(liqId)
+            if (seenLiqIdsRef.current.size > 200) {
+              const oldest = seenLiqIdsRef.current.values().next().value
+              if (oldest) seenLiqIdsRef.current.delete(oldest)
+            }
+          }
+          if (ev.coinId === selectedCoinRef.current && now - lastBotLiqSoundRef.current >= 260) {
+            lastBotLiqSoundRef.current = now
+            audio.botLiqPop()
+          }
+        } else if (ev.kind === 'liquidation') {
+          const liq = ev.liquidation
+          if (liq) {
+            if (seenLiqIdsRef.current.has(liq.id)) continue
+            seenLiqIdsRef.current.add(liq.id)
+            if (seenLiqIdsRef.current.size > 200) {
+              const oldest = seenLiqIdsRef.current.values().next().value
+              if (oldest) seenLiqIdsRef.current.delete(oldest)
+            }
+          }
+          const coinName = COIN_BY_ID[ev.coinId]?.name ?? ev.coinId
+          const sideLabel = liq?.side === 'short' ? '공매도' : '롱'
+          audio.liquidation()
+          triggerHaptic('alert', mutedRef.current)
+          enqueueToast(
+            ev.coinId !== selectedCoinRef.current
+              ? `💥 ${coinName} ${liq?.leverage ?? ''}배 ${sideLabel} 강제 청산!`
+              : `💥 ${liq?.leverage ?? ''}배 ${sideLabel} 강제 청산!`
+          )
+          syncScoreNow()
+        } else if (ev.kind === 'nearLiquidation') {
+          audio.dangerPing()
+          triggerHaptic('alert', mutedRef.current)
+          if (ev.coinId !== selectedCoinRef.current) {
+            const coinName = COIN_BY_ID[ev.coinId]?.name ?? ev.coinId
+            enqueueToast(`⚠ ${coinName} 청산 임박 (거리 ${(ev.value ?? 0).toFixed(1)}%)`)
+          }
+        } else if (ev.kind === 'nearMiss') {
+          audio.nearMissSurvive()
+          triggerHaptic('profit', mutedRef.current)
+          const closest = (ev.value ?? 0).toFixed(1)
+          if (ev.coinId === selectedCoinRef.current) {
+            showSurvivalBanner(`청산가 ${closest}% 앞에서 생존!`)
+          } else {
+            const coinName = COIN_BY_ID[ev.coinId]?.name ?? ev.coinId
+            enqueueToast(`${coinName} 청산가 ${closest}% 앞에서 생존!`)
+          }
+        } else if (ev.kind === 'rug' || ev.kind === 'milestone' || ev.kind === 'loss') {
+          playEvent(ev, selectedCoinRef.current)
+        }
+      }
+
+      // Consume engine notification queue once per ID
+      for (const n of m.notifications) {
+        if (seenNotifIdsRef.current.has(n.id)) continue
+        seenNotifIdsRef.current.add(n.id)
+        if (seenNotifIdsRef.current.size > 160) {
+          const oldest = seenNotifIdsRef.current.values().next().value
+          if (oldest) seenNotifIdsRef.current.delete(oldest)
+        }
+
+        // Player forced liquidation already handled once via ev.kind === 'liquidation'
+        if (n.kind === 'squeeze' && n.isSelf && n.tone === 'danger') continue
+
+        if (n.kind === 'rug') {
+          const archived = m.graveyard.find(g => g.coinId === n.coinId && Math.abs(g.delistedAt - n.at) < 0.05)
+          if (archived?.receipt) {
+            const delistKey = `${archived.coinId}-${archived.season}`
+            if (!seenDelistKeysRef.current.has(delistKey)) {
+              seenDelistKeysRef.current.add(delistKey)
+              const hasFrozenShort = m.player.tradeLog.some(
+                l => l.coinId === n.coinId && l.frozenAtHalt && Math.abs(l.at - n.at) < 0.05
+              )
+              if (archived.receipt.defensePrice != null || (archived.receipt.pnl > 0 && !hasFrozenShort)) {
+                applyMissionResult(recordDelistSurvival(syncMissionDay()))
+              }
+            }
+          }
+          if (n.coinId !== selectedCoinRef.current && heldBefore.has(n.coinId)) {
+            const coinDef = COIN_BY_ID[n.coinId]
+            enqueueToast(`보유 종목 ${coinDef?.name ?? n.coinId} 상장폐지!`)
+            triggerHaptic('alert', mutedRef.current)
+            audio.rugpull()
+          }
+        } else {
+          enqueueToast(n.text)
+          if (n.kind === 'exit') {
+            if (n.tone === 'up') {
+              audio.profit(false)
+              triggerHaptic('profit', mutedRef.current)
+            } else {
+              audio.loss()
+              triggerHaptic('loss', mutedRef.current)
+            }
+            syncScoreNow()
+          } else if (n.tone === 'danger') {
+            audio.loss()
+            triggerHaptic('loss', mutedRef.current)
+          }
+        }
+      }
+
+      if (!rescueActiveRef.current && isBankrupt(m)) {
+        rescueActiveRef.current = true
+        rescueStartRef.current = now
+        rescueTapsRef.current = 0
+        setRescueTaps(0)
+        setRescueLeft(RESCUE_DURATION_SEC)
+        setRescueOpen(true)
+        syncScoreNow()
+      }
+
+      if (rescueActiveRef.current) {
+        rescueAccum += dt
+        if (rescueAccum >= 0.08) {
+          rescueAccum = 0
+          const elapsed = (now - rescueStartRef.current) / 1000
+          const left = Math.max(0, RESCUE_DURATION_SEC - elapsed)
+          setRescueLeft(left)
+          if (left <= 0) {
+            rescueActiveRef.current = false
+            const reward = completeRescue(m, rescueTapsRef.current)
+            audio.rescueDone()
+            setRescueOpen(false)
+            enqueueToast(`단기 알바 복구 완료! +${formatBean(reward)} 지급`)
+            syncScoreNow()
+          }
+        }
+      } else {
+        rescueAccum = 0
+      }
+
+      // Decoupled calm quote display refresh (candles glide at 60fps; displayed numbers update calmly)
+      const activeId = selectedCoinRef.current
+      const activeRoom = activeId ? m.rooms[activeId] : undefined
+      const activePhase = activeRoom?.phase ?? null
+      const contextChanged = activeId !== prevObservedCoinId || activePhase !== prevObservedPhase
+      const hasMajorEvent = events.some(
+        e =>
+          e.kind === 'liquidation' ||
+          e.kind === 'rug' ||
+          e.kind === 'nearLiquidation' ||
+          e.kind === 'nearMiss' ||
+          e.kind === 'shortSqueeze' ||
+          e.kind === 'longFlush'
+      )
+      prevObservedCoinId = activeId
+      prevObservedPhase = activePhase
+
+      quoteAccum += dt
+      const cfg = SPEED_CONFIG[marketSpeedRef.current]
+      const effectiveInterval = activePhase === 'countdown' ? 0.1 : cfg.quoteIntervalSec
+      if (quoteAccum >= effectiveInterval || contextChanged || hasMajorEvent) {
+        quoteAccum = 0
+
+        const activeDef = activeId ? COIN_BY_ID[activeId] : undefined
+        if (activeId && activeRoom && activeDef && activeRoom.status === 'active' && activeRoom.phase === 'flying') {
+          const lp = getRoomLivePrice(activeRoom, activeDef.basePrice)
+          const formatted = formatPriceBean(lp)
+          const diff = lp - activeDef.basePrice
+          const lpPct = (diff / activeDef.basePrice) * 100
+          const toneClass = lpPct >= 400 ? 'hot' : lpPct >= 0 ? 'up' : 'down'
+          if (headerPriceRef.current) {
+            headerPriceRef.current.textContent = formatted
+            const prev = lastHeroPriceRef.current
+            if (
+              prev &&
+              prev.coinId === activeId &&
+              prev.formatted !== formatted &&
+              now - lastFlashAtRef.current >= 800 &&
+              Math.abs((lp - prev.price) / Math.max(0.01, prev.price)) >= 0.002
+            ) {
+              lastFlashAtRef.current = now
+              headerPriceRef.current.classList.remove('tick-flash-up', 'tick-flash-down')
+              void headerPriceRef.current.offsetWidth
+              headerPriceRef.current.classList.add(lp > prev.price ? 'tick-flash-up' : 'tick-flash-down')
+            }
+          }
+          lastHeroPriceRef.current = { coinId: activeId, formatted, price: lp }
+          if (headerSubRef.current) {
+            headerSubRef.current.className = `hero-diff tabular tone-${toneClass}`
+            headerSubRef.current.textContent = `기준가 대비 ${formatSignedBean(diff)} (${formatSignedPercent(lpPct)})`
+          }
+        }
+
+        if (closeBtnPnlRef.current && activeId && activeRoom && activeRoom.status === 'active') {
+          const activePos = m.player.positions[activeId]
+          if (activePos) {
+            const liveVal = calcPositionValue(activePos, activeRoom.mult)
+            const livePnl = liveVal - activePos.stake
+            const roundedPnl = Math.round(livePnl)
+            closeBtnPnlRef.current.textContent = formatSignedBean(livePnl)
+            closeBtnPnlRef.current.className = `cta-close-pnl tabular ${roundedPnl > 0 ? 'up' : roundedPnl < 0 ? 'down' : 'flat'}`
+          }
+        }
+
+        setTick(v => (v + 1) % 1_000_000)
+      }
+      frame = requestAnimationFrame(loop)
+    }
+
+    const onPtrUp = (e: PointerEvent) => {
+      activePointers.current.delete(e.pointerId)
+    }
+    const onBlur = () => activePointers.current.clear()
+    window.addEventListener('pointerup', onPtrUp)
+    window.addEventListener('pointercancel', onPtrUp)
+    window.addEventListener('blur', onBlur)
+
+    frame = requestAnimationFrame(loop)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('pointerup', onPtrUp)
+      window.removeEventListener('pointercancel', onPtrUp)
+      window.removeEventListener('blur', onBlur)
+      audio.close()
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+      if (survivalTimerRef.current) window.clearTimeout(survivalTimerRef.current)
+    }
+  }, [])
+
+  const m = marketRef.current
+  const equity = calcTotalEquity(m)
+  const title = playerTitle(m.player, equity)
+  const latestTicker = m.globalTicker[0]
+
+  const handleEnter = (coinId: string, side: TradeSide, exactStake: number) => {
+    audioRef.current.unlock()
+    const ev = enterPosition(m, coinId, side, 1, leverage, exactStake)
+    if (!ev) {
+      showToast(`보유 ${CURRENCY_UNIT}이 부족하거나 반대 포지션 보유 중입니다`)
+      return
+    }
+    audioRef.current.order(side)
+    triggerHaptic('order', mutedRef.current)
+    setEntrySheetOpen(false)
+    showToast(`${side === 'long' ? '롱' : '공매도'} ${leverage}배 진입 완료`)
+    setTick(v => v + 1)
+  }
+
+  const handleScaleIn = (coinId: string, side: TradeSide, addRatio: number) => {
+    audioRef.current.unlock()
+    const coin = COIN_BY_ID[coinId]
+    const room = m.rooms[coinId]
+    const prevPos = m.player.positions[coinId]
+    if (!coin || !room || !prevPos) return
+    const prevAvg = prevPos.avgEntryPrice
+    const curPrice = getRoomLivePrice(room, coin.basePrice)
+    const ev = enterPosition(m, coinId, side, addRatio)
+    if (!ev) {
+      showToast(`보유 ${CURRENCY_UNIT}이 부족합니다`)
+      return
+    }
+    const nextPos = m.player.positions[coinId]
+    audioRef.current.order(side)
+    triggerHaptic('order', mutedRef.current)
+    applyMissionResult(recordScaleIn(syncMissionDay()))
+    if (nextPos) {
+      const isAvgDown = side === 'long' ? curPrice < prevAvg : curPrice > prevAvg
+      const tag = isAvgDown ? '물타기' : '불타기'
+      const liqNote =
+        nextPos.liquidationPrice != null ? ` · 청산 ${formatPriceBean(nextPos.liquidationPrice)}` : ''
+      showToast(`${tag} 완료 · 평단 ${formatPriceBean(prevAvg)} → ${formatPriceBean(nextPos.avgEntryPrice)}${liqNote}`)
+    }
+    setTick(v => v + 1)
+  }
+
+  const handleExit = (coinId: string, fraction: 0.5 | 1) => {
+    audioRef.current.unlock()
+    const ev = exitPosition(m, coinId, fraction)
+    playEvent(ev, coinId)
+    if (ev) {
+      if (ev.kind === 'bigProfit') triggerHaptic('bigProfit', mutedRef.current)
+      else if (ev.kind === 'profit') triggerHaptic('profit', mutedRef.current)
+      else if (ev.kind === 'loss') triggerHaptic('loss', mutedRef.current)
+      else if (ev.kind === 'betrayal') triggerHaptic('alert', mutedRef.current)
+    }
+    syncMissionsFromTradeLog()
+    if (fraction >= 1) setManageSheetOpen(false)
+    syncScoreNow()
+    setTick(v => v + 1)
+  }
+
+  const handleShill = (coinId: string, text: string, paid = false) => {
+    audioRef.current.unlock()
+    const ev = triggerShill(m, coinId, text, paid)
+    if (!ev) {
+      showToast(
+        paid
+          ? COPY.paidBroadcastShortage(formatCompactBean(MEGAPHONE_COST))
+          : '잠시 후 다시 발언할 수 있어요'
+      )
+      return
+    }
+    playEvent(ev, coinId)
+    setTick(v => v + 1)
+  }
+
+  const openOrderSheet = () => {
+    if (!selectedCoinId) return
+    const pos = m.player.positions[selectedCoinId]
+    if (!pos) {
+      showToast('포지션 진입 후 자동 청산 예약(TP/SL)을 설정할 수 있습니다.')
+      return
+    }
+    setManageSheetOpen(false)
+    setOrderSheetOpen(true)
+  }
+
+  const handleSaveOrders = (tpInput: string, slInput: string) => {
+    if (!selectedCoinId) return
+    const tpParsed = parseOrderInput(tpInput)
+    const slParsed = parseOrderInput(slInput)
+    if (tpParsed === 'invalid' || slParsed === 'invalid') {
+      showToast(`예약가는 0${CURRENCY_UNIT}보다 큰 숫자로 입력해 주세요.`)
+      return
+    }
+    const res = setPositionOrders(m, selectedCoinId, {
+      takeProfitPrice: tpParsed,
+      stopLossPrice: slParsed
+    })
+    if (!res.ok) {
+      showToast(res.error)
+      return
+    }
+    triggerHaptic('tap', mutedRef.current)
+    if (slParsed !== null) applyMissionResult(recordSlSet(syncMissionDay()))
+    setOrderSheetOpen(false)
+    if (tpParsed === null && slParsed === null) {
+      showToast('자동 청산 예약이 모두 해제되었습니다.')
+    } else {
+      showToast('자동 청산 예약 (TP/SL)이 저장되었습니다.')
+    }
+    setTick(v => v + 1)
+  }
+
+  const handleClaimMission = (id: MissionId) => {
+    const res = claimMissionReward(syncMissionDay(), id)
+    if (!res.ok) return
+    missionStateRef.current = res.state
+    setMissionState(res.state)
+    saveStorage(MISSIONS_KEY, JSON.stringify(res.state))
+    m.player.cash += res.reward
+    audioRef.current.unlock()
+    audioRef.current.profit(true)
+    triggerHaptic('profit', mutedRef.current)
+    showToast(`미션 보상 +${formatBean(res.reward)} 지급!`)
+    syncScoreNow()
+    setTick(v => v + 1)
+  }
+
+  const handleClearAllOrders = () => {
+    if (!selectedCoinId) return
+    const res = setPositionOrders(m, selectedCoinId, {
+      takeProfitPrice: null,
+      stopLossPrice: null
+    })
+    if (!res.ok) {
+      showToast(res.error)
+      return
+    }
+    setOrderSheetOpen(false)
+    showToast('자동 청산 예약을 모두 해제했습니다.')
+    setTick(v => v + 1)
+  }
+
+  const handleRescueTap = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault()
+    if (!rescueActiveRef.current) return
+    if (activePointers.current.has(e.pointerId)) return
+    activePointers.current.add(e.pointerId)
+    audioRef.current.unlock()
+    audioRef.current.rescueTap()
+    triggerHaptic('tap', mutedRef.current)
+    rescueTapsRef.current += 1
+    setRescueTaps(rescueTapsRef.current)
+  }
+
+  const handleSaveNick = (e: React.FormEvent) => {
+    e.preventDefault()
+    const cleaned = sanitizeNickname(nickname, '익명개미')
+    setNickname(cleaned)
+    m.player.nickname = cleaned
+    saveStorage(NICK_KEY, cleaned)
+    setNickSaved(true)
+    syncScoreNow(cleaned)
+    showToast(`닉네임 "${cleaned}" 저장 완료`)
+  }
+
+  const handleResetAccount = () => {
+    const nick = sanitizeNickname(nickname, '익명개미')
+    marketRef.current = createMarket(nick)
+    seenNotifIdsRef.current.clear()
+    seenLiqIdsRef.current.clear()
+    seenTradeLogIdsRef.current.clear()
+    seenDelistKeysRef.current.clear()
+    clearSurvivalBanner()
+    lastHeroPriceRef.current = null
+    closeAllSheets()
+    setSelectedCoinId(null)
+    setRoomTab('chart')
+    setTab('market')
+    setMarketSubTab('active')
+    showToast(`시드 ${formatCompactBean(INITIAL_SEED)}으로 초기화 완료`)
+    setTick(v => v + 1)
+  }
+
+  const selectedCoin = selectedCoinId ? COIN_BY_ID[selectedCoinId] : null
+  const selectedRoom = selectedCoinId ? m.rooms[selectedCoinId] : null
+  const selectedPos = selectedCoinId ? m.player.positions[selectedCoinId] : undefined
+  const isSelectedDelisted = !!selectedRoom && selectedRoom.status === 'delisted'
+
+  const glassRatio = navGlassTransparency / 100
+  const shellStyle = {
+    '--glass-alpha': (0.90 - glassRatio * 0.78).toFixed(3),
+    '--glass-blur': `${Math.round(24 - glassRatio * 14)}px`,
+    '--glass-sheen': (0.20 - glassRatio * 0.10).toFixed(3)
+  } as React.CSSProperties
+
+  return (
+    <div className="app-shell" data-copy-mode={DEFAULT_COPY_MODE} style={shellStyle}>
+      {/* Unified Slim Top Header */}
+      <header className="top-header">
+        <div className="brand-group">
+          {selectedCoin && (
+            <button
+              type="button"
+              className="icon-btn back-btn"
+              aria-label="거래소로 돌아가기"
+              onClick={() => {
+                closeAllSheets()
+                clearSurvivalBanner()
+                lastHeroPriceRef.current = null
+                setSelectedCoinId(null)
+              }}
+            >
+              <BackChevronIcon size={17} />
+            </button>
+          )}
+          <div className="brand">
+            <span className="brand-logo">
+              <AntLogoIcon size={17} />
+            </span>
+            <span>{COPY.brandName}</span>
+          </div>
+        </div>
+        <div className="header-actions">
+          <button
+            type="button"
+            className={`icon-btn settings-trigger${settingsOpen ? ' active' : ''}`}
+            aria-label="환경설정"
+            aria-expanded={settingsOpen}
+            onClick={() => setSettingsOpen(prev => !prev)}
+          >
+            <SettingsIcon size={16} />
+          </button>
+        </div>
+      </header>
+
+      {/* Settings Floating Popover (keeps bottom navbar visible for live preview) */}
+      {settingsOpen && (
+        <>
+          <div className="settings-backdrop" onClick={() => setSettingsOpen(false)} />
+          <div className="settings-popover" role="dialog" aria-label="환경설정">
+            <div className="settings-head">
+              <strong>환경설정</strong>
+              <button type="button" className="order-close-btn" onClick={() => setSettingsOpen(false)}>
+                닫기
+              </button>
+            </div>
+
+            <div className="settings-row">
+              <span className="settings-label">화면 테마</span>
+              <div className="settings-seg" role="radiogroup" aria-label="화면 테마 선택">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={theme === 'dark'}
+                  className={`settings-seg-btn${theme === 'dark' ? ' active' : ''}`}
+                  onClick={() => setTheme('dark')}
+                >
+                  <ThemeIcon theme="light" size={13} />
+                  다크
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={theme === 'light'}
+                  className={`settings-seg-btn${theme === 'light' ? ' active' : ''}`}
+                  onClick={() => setTheme('light')}
+                >
+                  <ThemeIcon theme="dark" size={13} />
+                  라이트
+                </button>
+              </div>
+            </div>
+
+            <div className="settings-row">
+              <span className="settings-label">효과음 · 진동</span>
+              <button
+                type="button"
+                className={`settings-toggle-btn${!muted ? ' on' : ''}`}
+                aria-pressed={!muted}
+                onClick={() => {
+                  const next = !muted
+                  mutedRef.current = next
+                  audioRef.current.setMuted(next)
+                  if (!next) audioRef.current.unlock()
+                  setMuted(next)
+                }}
+              >
+                <SoundIcon muted={muted} size={14} />
+                <span>{muted ? '음소거' : '켜짐'}</span>
+              </button>
+            </div>
+
+            <div className="settings-speed-block">
+              <div className="settings-speed-head">
+                <span className="settings-label">현재가 갱신</span>
+                <span className="settings-speed-desc">{SPEED_CONFIG[marketSpeed].desc}</span>
+              </div>
+              <div className="settings-seg three" role="radiogroup" aria-label="현재가 갱신 주기 선택">
+                {(['calm', 'normal', 'fast'] as MarketSpeed[]).map(sp => (
+                  <button
+                    key={sp}
+                    type="button"
+                    role="radio"
+                    aria-checked={marketSpeed === sp}
+                    className={`settings-seg-btn${marketSpeed === sp ? ' active' : ''}`}
+                    onClick={() => {
+                      marketSpeedRef.current = sp
+                      setMarketSpeed(sp)
+                      saveStorage(SIM_SPEED_KEY, sp)
+                    }}
+                  >
+                    {SPEED_CONFIG[sp].label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="settings-slider-block">
+              <div className="settings-slider-head">
+                <span className="settings-label">하단 바 투명도</span>
+                <span className="settings-val tabular">{navGlassTransparency}%</span>
+              </div>
+              <input
+                type="range"
+                className="settings-range"
+                min={0}
+                max={100}
+                step={5}
+                value={navGlassTransparency}
+                aria-label="하단 네비게이션 바 투명도"
+                onChange={e => {
+                  const next = Math.max(0, Math.min(100, Number(e.target.value)))
+                  setNavGlassTransparency(next)
+                  saveStorage(NAV_GLASS_KEY, String(next))
+                }}
+              />
+              <div className="settings-slider-hints">
+                <span>진하게</span>
+                <span>투명하게</span>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Global Live Ticker or Active Theme Event (lobby only) */}
+      {!selectedCoin && (m.activeEvent ? (
+        <div className="global-event-bar">
+          <span className="global-event-text">
+            ⚡ {m.activeEvent.title} · {m.activeEvent.effectLabel}
+          </span>
+          <span className="global-event-timer tabular">
+            {Math.max(0, Math.ceil(m.activeEvent.endsAt - m.nowSec))}s
+          </span>
+        </div>
+      ) : latestTicker ? (
+        <div className="news-ticker">
+          <span className="ticker-dot" />
+          <span className={`ticker-text tone-${latestTicker.tone}`}>{latestTicker.text}</span>
+        </div>
+      ) : null)}
+
+      {/* Toast */}
+      {toast && (
+        <div className="app-toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
+
+      {/* Active / Delisted Coin Room (4-tab matte game structure) */}
+      {selectedCoin && selectedRoom ? (
+        <div className="room-view">
+          {/* Large Price Hero Header */}
+          <div className="room-price-hero">
+            <div className="hero-meta-row">
+              <button
+                type="button"
+                className="hero-switcher-btn"
+                aria-label="종목 빠른 전환"
+                onClick={() => setSwitcherSheetOpen(true)}
+              >
+                <span className="hero-emoji">{selectedCoin.emoji}</span>
+                <strong className="hero-name">{selectedCoin.name}</strong>
+                <span className="hero-ticker">{selectedCoin.ticker}</span>
+                <ChevronDownIcon size={13} />
+              </button>
+              <span className="hero-season">시즌 {selectedRoom.roundNum}</span>
+              <span className={`hero-risk risk-${selectedCoin.risk}`}>{selectedCoin.riskLabel}</span>
+              <button
+                type="button"
+                className={`hero-fav-btn${favorites.includes(selectedCoin.id) ? ' active' : ''}`}
+                aria-label={favorites.includes(selectedCoin.id) ? '관심 종목 해제' : '관심 종목 등록'}
+                onClick={() => toggleFavorite(selectedCoin.id)}
+              >
+                <StarIcon filled={favorites.includes(selectedCoin.id)} size={14} />
+              </button>
+            </div>
+            {(() => {
+              const livePrice = getRoomLivePrice(selectedRoom, selectedCoin.basePrice)
+              const diff = livePrice - selectedCoin.basePrice
+              const roomPct = (diff / selectedCoin.basePrice) * 100
+              const colorClass = isSelectedDelisted
+                ? 'muted'
+                : roomPct >= 400
+                  ? 'hot'
+                  : roomPct >= 0
+                    ? 'up'
+                    : 'down'
+              return (
+                <>
+                  <div className="hero-price-row">
+                    <div ref={headerPriceRef} className={`hero-price tabular ${isSelectedDelisted ? 'delisted' : ''}`}>
+                      {isSelectedDelisted ? '상장폐지' : formatPriceBean(livePrice)}
+                    </div>
+                    {selectedPos && !isSelectedDelisted && (
+                      <button
+                        type="button"
+                        className={`hero-pos-chip ${selectedPos.side}${selectedPos.inDanger ? ' danger' : ''}`}
+                        onClick={() => setRoomTab('position')}
+                      >
+                        {selectedPos.inDanger && <AlertTriangleIcon size={11} />}
+                        {selectedPos.side === 'long' ? '롱' : '공매도'} {selectedPos.leverage}배
+                      </button>
+                    )}
+                  </div>
+                  <div ref={headerSubRef} className={`hero-diff tabular tone-${colorClass}`}>
+                    {isSelectedDelisted
+                      ? selectedRoom.settlement
+                        ? `마지막 거래가 ${formatPriceBean(selectedRoom.settlement.lastTradingPrice)} · 최고가 ${formatPriceBean(selectedRoom.settlement.peakPrice)}`
+                        : `최고가 ${formatPriceBean(selectedCoin.basePrice * selectedRoom.peakMult)} → 0${CURRENCY_UNIT}`
+                      : selectedRoom.phase === 'countdown'
+                        ? `상장 대기 ${Math.max(0, COUNTDOWN_SEC - selectedRoom.phaseElapsed).toFixed(1)}초 · 기준가 ${formatPriceBean(selectedCoin.basePrice)}`
+                        : `기준가 대비 ${formatSignedBean(diff)} (${formatSignedPercent(roomPct)})`}
+                  </div>
+                </>
+              )
+            })()}
+          </div>
+
+          {/* 4 Underline Tabs */}
+          <nav className="room-tabs" role="tablist" aria-label="종목 상세 탭">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={roomTab === 'chart'}
+              className={`room-tab-btn${roomTab === 'chart' ? ' active' : ''}`}
+              onClick={() => setRoomTab('chart')}
+            >
+              차트
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={roomTab === 'position'}
+              className={`room-tab-btn${roomTab === 'position' ? ' active' : ''}`}
+              onClick={() => setRoomTab('position')}
+            >
+              내 포지션
+              {selectedPos && <span className={`tab-dot ${selectedPos.side}`} />}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={roomTab === 'info'}
+              className={`room-tab-btn${roomTab === 'info' ? ' active' : ''}`}
+              onClick={() => setRoomTab('info')}
+            >
+              종목정보
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={roomTab === 'talk'}
+              className={`room-tab-btn${roomTab === 'talk' ? ' active' : ''}`}
+              onClick={() => setRoomTab('talk')}
+            >
+              한줄톡
+              <span className="tab-live-dot" />
+            </button>
+          </nav>
+
+          {/* Compact Global Theme Event Strip (Room View) */}
+          {m.activeEvent && (() => {
+            const matched = m.activeEvent.theme === 'all' || m.activeEvent.theme === selectedCoin.theme
+            const leftSec = Math.max(0, Math.ceil(m.activeEvent.endsAt - m.nowSec))
+            return (
+              <div className={`room-event-strip${matched ? ' matched' : ''}`}>
+                <span className="room-event-text">
+                  ⚡ {m.activeEvent.title} · {m.activeEvent.effectLabel}
+                </span>
+                <span className="room-event-timer tabular">{leftSec}s</span>
+              </div>
+            )
+          })()}
+
+          {survivalBanner && !isSelectedDelisted && (
+            <div className="survival-banner tabular" role="status" aria-live="polite">
+              {survivalBanner}
+            </div>
+          )}
+
+          {/* Tab Panel Body */}
+          <div className="room-body">
+            {roomTab === 'chart' && (
+              <ChartTab
+                selectedRoom={selectedRoom}
+                selectedCoin={selectedCoin}
+                selectedPos={selectedPos}
+                isSelectedDelisted={isSelectedDelisted}
+                nowSec={m.nowSec}
+                timeframeSec={timeframeSec}
+                setTimeframeSec={setTimeframeSec}
+                theme={theme}
+                onShowTalk={() => setRoomTab('talk')}
+              />
+            )}
+
+            {roomTab === 'position' && (
+              <PositionTab
+                m={m}
+                selectedCoin={selectedCoin}
+                selectedRoom={selectedRoom}
+                selectedPos={selectedPos}
+                isSelectedDelisted={isSelectedDelisted}
+                orderFilter={orderFilter}
+                setOrderFilter={setOrderFilter}
+                posDetailsOpen={posDetailsOpen}
+                setPosDetailsOpen={setPosDetailsOpen}
+                handleScaleIn={handleScaleIn}
+                openOrderSheet={openOrderSheet}
+              />
+            )}
+
+            {roomTab === 'info' && (
+              <InfoTab
+                selectedRoom={selectedRoom}
+                selectedCoin={selectedCoin}
+                isSelectedDelisted={isSelectedDelisted}
+              />
+            )}
+
+            {roomTab === 'talk' && (
+              <TalkTab
+                selectedCoin={selectedCoin}
+                selectedRoom={selectedRoom}
+                selectedPos={selectedPos}
+                isSelectedDelisted={isSelectedDelisted}
+                talkFilter={talkFilter}
+                setTalkFilter={setTalkFilter}
+                handleShill={handleShill}
+                nickname={m.player.nickname}
+                cash={m.player.cash}
+              />
+            )}
+          </div>
+
+          {/* Bottom Fixed CTA Bar */}
+          <div className="room-cta-bar">
+            {isSelectedDelisted ? (
+              (() => {
+                const leftSec = Math.max(0, Math.ceil((selectedRoom.relistAt ?? m.nowSec) - m.nowSec))
+                const replaceLabel = selectedRoom.nextCoinId === selectedCoin.id ? '재상장' : '교체'
+                return (
+                  <div className="cta-row">
+                    <button type="button" className="cta-disabled-btn tabular" disabled>
+                      거래 정지 · {leftSec}초 후 {replaceLabel}
+                    </button>
+                    <button
+                      type="button"
+                      className="cta-secondary-btn"
+                      onClick={() => {
+                        closeAllSheets()
+                        setSelectedCoinId(null)
+                      }}
+                    >
+                      다른 종목 보기
+                    </button>
+                  </div>
+                )
+              })()
+            ) : selectedPos ? (
+              (() => {
+                const hasOrder = selectedPos.takeProfitPrice != null || selectedPos.stopLossPrice != null
+                const liveVal = calcPositionValue(selectedPos, selectedRoom.mult)
+                const livePnl = liveVal - selectedPos.stake
+                const roundedPnl = Math.round(livePnl)
+                const pnlText = formatSignedBean(livePnl)
+                const pnlTone = roundedPnl > 0 ? 'up' : roundedPnl < 0 ? 'down' : 'flat'
+                return (
+                  <div className="cta-row holding">
+                    <button
+                      type="button"
+                      className="cta-manage-btn"
+                      onClick={() => setManageSheetOpen(true)}
+                    >
+                      포지션 관리
+                      {hasOrder && <span className="cta-active-dot" aria-label="예약 설정됨" />}
+                    </button>
+                    <button
+                      type="button"
+                      className="cta-close-btn"
+                      onClick={() => handleExit(selectedCoin.id, 1)}
+                    >
+                      <span>{COPY.exitAllBtn}</span>
+                      <span ref={closeBtnPnlRef} className={`cta-close-pnl tabular ${pnlTone}`}>
+                        {pnlText}
+                      </span>
+                    </button>
+                  </div>
+                )
+              })()
+            ) : (
+              <button
+                type="button"
+                className="cta-enter-btn"
+                onClick={() => setEntrySheetOpen(true)}
+              >
+                진입하기
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* Lobby & Main Tabs */
+        <div className="scroll-area">
+          {tab === 'market' && (
+            <MarketTab
+              m={m}
+              equity={equity}
+              title={title}
+              favorites={favorites}
+              missionState={missionState}
+              toggleFavorite={toggleFavorite}
+              openRoom={openRoom}
+              marketSubTab={marketSubTab}
+              setMarketSubTab={setMarketSubTab}
+              sort={sort}
+              setSort={setSort}
+              onMissions={() => setMissionSheetOpen(true)}
+            />
+          )}
+
+          {tab === 'portfolio' && (
+            <PortfolioTab
+              m={m}
+              equity={equity}
+              title={title}
+              openRoom={openRoom}
+              handleResetAccount={handleResetAccount}
+              syncScoreNow={syncScoreNow}
+              showToast={showToast}
+            />
+          )}
+
+          {tab === 'ranking' && (
+            <RankingTab
+              m={m}
+              stats={stats}
+              nickname={nickname}
+              setNickname={setNickname}
+              nickSaved={nickSaved}
+              setNickSaved={setNickSaved}
+              handleSaveNick={handleSaveNick}
+              rankTab={rankTab}
+              setRankTab={setRankTab}
+              traderId={traderIdRef.current}
+            />
+          )}
+
+          {tab === 'perks' && (
+            <div className="section-card">
+              <h3>계급 & 가이드</h3>
+              {[
+                { need: 0, name: '개미 (시작)', desc: COPY.perks.antDesc(formatCompactBean(INITIAL_SEED)) },
+                { need: 3_000_000, name: COPY.perks.shillerName, desc: COPY.perks.shillerDesc(formatCompactBean(MEGAPHONE_COST)) },
+                { need: WHALE_EQUITY, name: COPY.perks.whaleName, desc: COPY.perks.whaleDesc },
+                { need: 50_000_000, name: COPY.perks.chaebolName, desc: COPY.perks.chaebolDesc }
+              ].map(p => {
+                const ok = equity >= p.need
+                return (
+                  <div key={p.name} className={`perk-row${ok ? ' unlocked' : ''}`}>
+                    <div className="perk-title">
+                      {p.name} {ok && <span className="perk-ok">달성</span>}
+                    </div>
+                    <div className="perk-desc">{p.desc}</div>
+                  </div>
+                )
+              })}
+              <div className="market-hint">
+                <strong>플레이 가이드</strong><br />
+                • 변동 배율 <strong>1·3·5·10·20배</strong> 선택 가능 (추가 진입 시 기존 배율 유지, 손실은 해당 진입금으로 격리).<br />
+                • 1배 롱은 가격 청산선이 없으며 상폐 시 전액 손실, 1배 공매도는 <strong>+30% 도달 즉시 전액 손실</strong>입니다(그 전까지 선형 손실).<br />
+                • 3·5·10·20배는 평균 진입가 대비 <strong>28·16·8·4%</strong> 불리하게 움직이면 강제 청산됩니다.<br />
+                • 상장폐지 시 미청산 공매도는 <strong>마지막 정상 거래가로 동결 정산</strong>되며 보너스는 없습니다.<br />
+                • <strong>자동 청산 예약 (TP/SL)</strong>은 청산선 안쪽에서만 유효합니다. 롱 SL은 상폐 시 설정가의 97%로 정산되며 청산선에 닿으면 전액 손실이 날 수 있습니다.<br />
+                • 0{CURRENCY_UNIT} 파산 시 <strong>5초 단기 알바 복구</strong>로 다시 시작할 수 있습니다.
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Floating Liquid Glass Island Navbar (lobby tabs only) */}
+      {!selectedCoin && (
+        <nav className="bottom-nav liquid-island" aria-label="메인 메뉴">
+          {[
+            { id: 'market', label: '거래소', icon: <MarketNavIcon size={17} /> },
+            { id: 'portfolio', label: '내 콩', icon: <WalletNavIcon size={17} /> },
+            { id: 'ranking', label: '랭킹', icon: <TrophyNavIcon size={17} /> },
+            { id: 'perks', label: '가이드', icon: <GuideNavIcon size={17} /> }
+          ].map(item => (
+            <button
+              key={item.id}
+              type="button"
+              className={`nav-btn${tab === item.id ? ' active' : ''}`}
+              onClick={() => setTab(item.id as MainTab)}
+            >
+              <span className="nav-icon" aria-hidden="true">
+                {item.icon}
+              </span>
+              <span className="nav-label">{item.label}</span>
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {/* Fixed bottom disclaimer (padding/height preserved) */}
+      <footer className="disclaimer-bar">{COPY.disclaimer}</footer>
+
+      {/* Entry Bottom Sheet (미보유 '진입하기' 클릭) */}
+      {entrySheetOpen && selectedCoin && selectedRoom && !isSelectedDelisted && !selectedPos && (
+        <EntrySheet
+          selectedCoin={selectedCoin}
+          selectedRoom={selectedRoom}
+          cash={m.player.cash}
+          entryMode={entryMode}
+          setEntryMode={setEntryMode}
+          leverage={leverage}
+          setLeverage={setLeverage}
+          handleEnter={handleEnter}
+          triggerTap={() => triggerHaptic('tap', mutedRef.current)}
+          onClose={() => setEntrySheetOpen(false)}
+        />
+      )}
+
+      {/* Position Management Bottom Sheet (보유 '포지션 관리' 클릭) */}
+      {manageSheetOpen && selectedCoin && selectedRoom && !isSelectedDelisted && selectedPos && (
+        <ManageSheet
+          selectedCoin={selectedCoin}
+          selectedRoom={selectedRoom}
+          selectedPos={selectedPos}
+          cash={m.player.cash}
+          handleScaleIn={handleScaleIn}
+          handleExit={handleExit}
+          openOrderSheet={openOrderSheet}
+          onClose={() => setManageSheetOpen(false)}
+        />
+      )}
+
+      {/* TP/SL Order Reservation Sheet */}
+      {orderSheetOpen && selectedCoin && selectedRoom && selectedPos && (
+        <OrderSheet
+          selectedCoin={selectedCoin}
+          selectedRoom={selectedRoom}
+          selectedPos={selectedPos}
+          handleSaveOrders={handleSaveOrders}
+          handleClearAllOrders={handleClearAllOrders}
+          onClose={() => setOrderSheetOpen(false)}
+        />
+      )}
+
+      {/* 1-Second Coin Switcher Sheet */}
+      {switcherSheetOpen && (
+        <SwitcherSheet
+          m={m}
+          favorites={favorites}
+          selectedCoinId={selectedCoinId}
+          toggleFavorite={toggleFavorite}
+          openRoom={openRoom}
+          onClose={() => setSwitcherSheetOpen(false)}
+        />
+      )}
+
+      {/* Daily Missions Sheet */}
+      {missionSheetOpen && (
+        <MissionSheet
+          missionState={missionState}
+          handleClaimMission={handleClaimMission}
+          onClose={() => setMissionSheetOpen(false)}
+        />
+      )}
+
+      {/* 5-Second Bankruptcy Rescue Modal */}
+      {rescueOpen && (
+        <div className="modal-backdrop">
+          <div className="rescue-card">
+            <h2>파산 구제 센터</h2>
+            <p>
+              보유 {CURRENCY_UNIT}이 모두 소진되었습니다.<br />
+              <strong>5초 안에 단기 알바 15회</strong>를 완료해 복구 시드를 확보하세요!
+              <br />
+              <span className="color-gold small-tag">(25회 이상 달성 시 100만{CURRENCY_UNIT} 보너스!)</span>
+            </p>
+            <div className="rescue-timer">
+              <div style={{ width: `${Math.max(0, Math.min(100, (rescueLeft / RESCUE_DURATION_SEC) * 100))}%` }} />
+            </div>
+            <div className="rescue-actions">
+              <button
+                type="button"
+                className="rescue-tap-btn tabular"
+                onPointerDown={handleRescueTap}
+                onClick={e => {
+                  if (e.detail === 0 && rescueActiveRef.current) {
+                    rescueTapsRef.current += 1
+                    setRescueTaps(rescueTapsRef.current)
+                  }
+                }}
+              >
+                단기 알바 복구!
+                <small>({rescueTaps} / {RESCUE_TARGET_TAPS})</small>
+              </button>
+              <button
+                type="button"
+                className="rescue-ad-btn"
+                onClick={() => showToast('광고 보고 2배 복구 기능은 준비 중입니다!')}
+              >
+                광고 보고 2배 복구
+                <small>(준비중)</small>
+              </button>
+            </div>
+            <div className="tabular rescue-left">
+              남은 시간 {rescueLeft.toFixed(1)}초
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
