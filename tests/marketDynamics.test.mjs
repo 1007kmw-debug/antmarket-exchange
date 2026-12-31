@@ -112,6 +112,51 @@ test('only completed candles determine levels, volume weakens resistance and EMA
   assert.equal(technicalDrift(50, normal, ema), 0.0018)
 })
 
+test('range response distinguishes inside closes from high-turnover breaks in both directions', () => {
+  const bars = Array.from({ length: 12 }, (_, time) => ({
+    time, open: 100, close: 100, high: 102, low: 98, volume: 10
+  }))
+  bars[1].high = 125
+  bars[10].high = 110
+  bars[11].low = 70
+  const signal = levels(bars)
+  assert.equal(signal.top, 102)
+  assert.equal(signal.bottom, 98)
+  const range = { ...defaults, meanReversion: false }
+  const pull = { ...defaults, supportResistance: false }
+  for (const sign of [-1, 1]) {
+    const edge = 100 + sign * 2
+    const inside = { ...signal, close: edge - sign * 0.1 }
+    assert.ok(sign * technicalDrift(inside.close, inside, range) < 0)
+    const broken = { ...signal, close: edge + sign, relativeVolume: 1.5 }
+    const quiet = { ...broken, relativeVolume: 1.49 }
+    assert.ok(sign * technicalDrift(broken.close, broken, range) > 0)
+    const full = technicalDrift(quiet.close, quiet, pull)
+    assert.ok(full * sign < 0)
+    assert.equal(technicalDrift(broken.close, broken, pull), full / 4)
+    assert.equal(technicalDrift(broken.close, broken, { ...pull, volumeBreakout: false }), full)
+  }
+})
+
+test('calibration is restricted to low and medium risk; stale checkpoint indicators refresh', () => {
+  const market = makeMarket()
+  for (const coin of market.activeCoins) {
+    const room = market.rooms[coin.id]
+    const price = coin.basePrice
+    room.candles = Array.from({ length: 10 }, (_, time) => ({
+      time, open: price, close: price, high: price * 1.001, low: price * 0.98, volume: 5
+    }))
+    const d = new MarketDynamics()
+    const old = new MarketDynamics({ calibratedBands: false })
+    const value = d.step(room, 1).extraDrift
+    const baseline = old.step(room, 1).extraDrift
+    if (coin.risk === 'high') assert.equal(value, baseline)
+    else assert.ok(value < baseline)
+    delete d.snapshot.rooms.get(coin.id).indicators.top
+    assert.equal(d.step(room, 2).extraDrift, value)
+  }
+})
+
 test('combined crowding changes first wave only, shock is recorded in OHLC without sell pressure', () => {
   for (const ratio of [0,1]) {
     const market = makeMarket(), room = market.rooms.mon

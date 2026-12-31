@@ -4,7 +4,7 @@ import type { PublicAlert, PublicSide, TradeReceiptDto } from './contract.ts'
 
 export const defaults = {
   combinedCrowding: true, whaleImpact: true, supportResistance: true,
-  volumeBreakout: true, meanReversion: true, alerts: true
+  volumeBreakout: true, meanReversion: true, alerts: true, calibratedBands: true
 }
 export type Flow = { user: string; receipt: TradeReceiptDto; quantity: number; feedId: string }
 export type AlertItem = FeedItem & { alert: PublicAlert }
@@ -19,11 +19,17 @@ export function levels(candles: Candle[]) {
   if (candles.length < 10) return
   const bars = candles.slice(-25, -1)
   const last = bars.pop()!
+  // Use the eight completed bars preceding the signal, excluding the signal itself.
+  let top = -Infinity, bottom = Infinity
   let ema = bars[0].close
   let sumSquares = 0, turnover = 0
   const pivots: number[] = []
   for (let i = 0; i < bars.length; i++) {
     const b = bars[i]
+    if (i >= bars.length - 8) {
+      top = Math.max(top, b.high)
+      bottom = Math.min(bottom, b.low)
+    }
     const prev = bars[i - 1], next = bars[i + 1]
     if (prev && next) {
       if (b.high > prev.high && b.high >= next.high) pivots.push(b.high)
@@ -36,27 +42,43 @@ export function levels(candles: Candle[]) {
   ema += 0.2 * (last.close - ema)
   const sigma = Math.max(0.003, Math.sqrt(sumSquares / bars.length))
   const relativeVolume = last.volume / Math.max(1, turnover / bars.length)
-  return { time: last.time, ema, sigma, pivots, relativeVolume, open: last.open, close: last.close }
+  return { time: last.time, ema, sigma, pivots, relativeVolume, open: last.open, close: last.close, top, bottom }
 }
 
 export function technicalDrift(price: number, indicators: NonNullable<ReturnType<typeof levels>>,
-  flags = defaults) {
-  const { ema, sigma, pivots, relativeVolume, open, close } = indicators
+  flags = defaults, calibrated = flags.calibratedBands) {
+  const { ema, sigma, pivots, relativeVolume, open, close, top, bottom } = indicators
+  const heavy = flags.volumeBreakout && relativeVolume >= 1.5
+  const direction = close > top && open <= top ? 1 : close < bottom && open >= bottom ? -1 : 0
+  const breakout = calibrated && heavy && direction !== 0
   let drift = 0
   if (flags.supportResistance) {
     const spacing = 10 ** Math.floor(Math.log10(price * 0.02))
     let nearest = Math.round(price / spacing) * spacing
     for (const p of pivots) if (Math.abs(p - price) < Math.abs(nearest - price)) nearest = p
     const distance = (price - nearest) / price
-    const range = Math.min(0.012, sigma * 0.5)
+    const range = calibrated ? Math.min(0.018, Math.max(0.004, sigma * 0.65)) : Math.min(0.012, sigma * 0.5)
     const proximity = Math.max(0, 1 - Math.abs(distance) / range)
     const approaching = (close - open) * (nearest - open) > 0
-    const breakout = flags.volumeBreakout && approaching && relativeVolume >= 1.5
-    drift += Math.sign(distance) * proximity * Math.min(0.0014, sigma * 0.12) * (breakout ? 0.2 : 1)
+    const strength = calibrated ? Math.min(0.001, sigma * 0.1) : Math.min(0.0014, sigma * 0.12)
+    drift += Math.sign(distance) * proximity * strength * (heavy && approaching ? 0.2 : 1)
+    if (breakout) {
+      drift += direction * Math.min(0.0013, sigma * 0.06)
+    } else if (calibrated && close <= top && close >= bottom) {
+      // The range edge stops resisting as soon as price crosses it.
+      const edge = top - close < close - bottom ? top : bottom
+      const gap = (close - edge) / close
+      const weight = Math.max(0, 1 - Math.abs(gap) / range)
+      if ((price - edge) * gap > 0) {
+        drift += Math.sign(gap) * weight * Math.min(0.0022, sigma * 0.18) * (heavy ? 0.2 : 1)
+      }
+    }
   }
   if (flags.meanReversion) {
     const z = Math.log(price / ema) / sigma
-    drift -= Math.sign(z) * Math.min(0.0018, Math.max(0, Math.abs(z) - 2) * 0.00045)
+    const excess = Math.max(0, Math.abs(z) - (calibrated ? 1.9 : 2))
+    const pull = Math.min(0.0018, excess * (calibrated ? 0.0009 : 0.00045))
+    drift -= Math.sign(z) * pull * (breakout && direction * z > 0 ? 0.25 : 1)
   }
   return clamp(drift, 0.0025)
 }
@@ -223,11 +245,15 @@ export class MarketDynamics {
       for (const [id, at] of s.cooldowns) if (time - at >= 20) s.cooldowns.delete(id)
     }
     if (this.flags.supportResistance || this.flags.meanReversion) {
-      if (room.candles.at(-2)?.time !== s.indicators?.time) {
+      if (room.candles.at(-2)?.time !== s.indicators?.time || (s.indicators && s.indicators.top === undefined)) {
         s.indicators = levels(room.candles)
       }
-      if (s.indicators) input.extraDrift = technicalDrift(
-        COIN_BY_ID[room.coinId].basePrice * room.mult, s.indicators, this.flags)
+      if (s.indicators) {
+        const coin = COIN_BY_ID[room.coinId]
+        // Higher-risk tiers did not reproduce both gains on independent seeds.
+        const calibrated = this.flags.calibratedBands && coin.risk !== 'high' && coin.lifetimeSec[1] >= 60
+        input.extraDrift = technicalDrift(coin.basePrice * room.mult, s.indicators, this.flags, calibrated)
+      }
     }
     if (this.flags.whaleImpact) {
       if (s.orders.size) preparePulse(s, room, time)
