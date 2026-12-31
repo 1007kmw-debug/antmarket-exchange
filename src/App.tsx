@@ -36,7 +36,35 @@ import { MarketAudio } from './audio'
 import type { ChartTheme } from './ChartCanvas'
 import { type TimeframeSec } from './chartTimeframe'
 import { getRoomLivePrice } from './chartUtils'
-import { fetchLeaderboard, syncTraderScore } from './api'
+import {
+  ApiError,
+  blockUser,
+  connectMarketSocket,
+  createGuestSession,
+  fetchBlocks,
+  fetchLeaderboard,
+  fetchMe,
+  fetchRoomChat,
+  reportMessage,
+  syncTraderScore,
+  unblockUser,
+  updateProfile,
+  type ChatMessageDto,
+  type MarketSocketClient,
+  type PublicUser,
+  type ReportReason,
+  type WsErrorPayload
+} from './api'
+import {
+  appendUniqueChat,
+  applyMarketSnapshot,
+  applyMarketTick,
+  applyRoomDelisted,
+  applyRoomRelisted,
+  applyRoomSnapshot,
+  filterVisibleChats,
+  isPlayerChatSide
+} from './marketSync'
 import { kstTodayKey, sanitizeNickname, type LeaderboardStats } from './leaderboard'
 import {
   claimMissionReward,
@@ -69,6 +97,8 @@ import { ManageSheet } from './sheets/ManageSheet'
 import { OrderSheet } from './sheets/OrderSheet'
 import { SwitcherSheet } from './sheets/SwitcherSheet'
 import { MissionSheet } from './sheets/MissionSheet'
+import { ChatActionSheet } from './sheets/ChatActionSheet'
+import { BlockListSheet } from './sheets/BlockListSheet'
 import { ChartTab } from './views/ChartTab'
 import { PositionTab, type OrderFilter } from './views/PositionTab'
 import { InfoTab } from './views/InfoTab'
@@ -82,6 +112,7 @@ type RoomTab = 'chart' | 'position' | 'info' | 'talk'
 
 const NICK_KEY = 'rugpull.nickname'
 const TRADER_ID_KEY = 'rugpull.traderId'
+const GUEST_ID_KEY = 'rugpull.guestId.v1'
 const THEME_KEY = 'rugpull.theme'
 const FAVS_KEY = 'rugpull.favorites.v1'
 const MISSIONS_KEY = 'rugpull.missions.v1'
@@ -186,6 +217,23 @@ function useLazyRef<T>(create: () => T) {
   return ref as React.RefObject<T>
 }
 
+function wsErrorMessage(err: WsErrorPayload): string {
+  switch (err.code) {
+    case 'CHAT_EMPTY':
+      return '메시지를 입력해 주세요.'
+    case 'CHAT_TOO_LONG':
+      return '메시지는 최대 80자까지 입력할 수 있어요.'
+    case 'CHAT_COOLDOWN':
+      return '잠시 후 다시 메시지를 보낼 수 있어요.'
+    case 'CHAT_DISALLOWED':
+      return '허용되지 않는 표현이나 링크가 포함되어 있어요.'
+    case 'INVALID_COIN':
+      return '종목 정보를 확인하는 중입니다. 잠시 후 다시 시도해 주세요.'
+    default:
+      return err.message || '요청을 처리하지 못했어요.'
+  }
+}
+
 export function App() {
   const initialNick = useMemo(() => sanitizeNickname(loadStorage(NICK_KEY), '익명개미'), [])
   const initialTheme: ChartTheme = useMemo(
@@ -253,6 +301,33 @@ export function App() {
   const marketSpeedRef = useRef<MarketSpeed>(marketSpeed)
   const [talkFilter, setTalkFilter] = useState<'all' | 'chat'>('all')
   const [toast, setToast] = useState<string | null>(null)
+  const [wsMode, setWsMode] = useState<'live' | 'local'>('local')
+  const wsConnectedRef = useRef(false)
+  const socketRef = useRef<MarketSocketClient | null>(null)
+  const [myPublicId, setMyPublicId] = useState('')
+  const myPublicIdRef = useRef('')
+  const serverOffsetMsRef = useRef(0)
+  const [serverOffsetMs, setServerOffsetMs] = useState(0)
+  const [roomChatsByCoin, setRoomChatsByCoin] = useState<Record<string, ChatMessageDto[]>>({})
+  const [blockedUsers, setBlockedUsers] = useState<PublicUser[]>([])
+  const [blockedIds, setBlockedIds] = useState<Set<string>>(() => new Set())
+  const blockedIdsRef = useRef<Set<string>>(new Set())
+  const [reportedIds, setReportedIds] = useState<Set<string>>(() => new Set())
+  const [chatActionTarget, setChatActionTarget] = useState<ChatMessageDto | null>(null)
+  const [chatActionBusy, setChatActionBusy] = useState(false)
+  const [blockListOpen, setBlockListOpen] = useState(false)
+  const [blocksLoading, setBlocksLoading] = useState(false)
+  const [unblockBusyId, setUnblockBusyId] = useState<string | null>(null)
+  const lastLocalChatAtRef = useRef(0)
+  const handlersRef = useRef<{
+    processSimEvents: (events: SimEvent[], nowMs: number) => void
+    consumeNotifications: (heldBefore: Set<string>) => void
+    checkBankruptcy: (nowMs: number) => void
+  }>({
+    processSimEvents: () => {},
+    consumeNotifications: () => {},
+    checkBankruptcy: () => {}
+  })
 
   const syncMissionDay = (): DailyMissionState => {
     const normalized = normalizeDailyMissionState(missionStateRef.current, kstTodayKey())
@@ -418,7 +493,299 @@ export function App() {
     setSwitcherSheetOpen(false)
     setMissionSheetOpen(false)
     setSettingsOpen(false)
+    setChatActionTarget(null)
+    setBlockListOpen(false)
   }
+
+  const processSimEvents = (events: SimEvent[], nowMs: number) => {
+    const audio = audioRef.current
+    syncMissionsFromTradeLog()
+    for (const ev of events) {
+      if (ev.kind === 'shortSqueeze' || ev.kind === 'longFlush') {
+        if (ev.coinId === selectedCoinRef.current) {
+          playEvent(ev, selectedCoinRef.current)
+          triggerHaptic('tap', mutedRef.current)
+        }
+      } else if (ev.kind === 'botLiquidation') {
+        const liqId = ev.liquidation?.id
+        if (liqId) {
+          if (seenLiqIdsRef.current.has(liqId)) continue
+          seenLiqIdsRef.current.add(liqId)
+          if (seenLiqIdsRef.current.size > 200) {
+            const oldest = seenLiqIdsRef.current.values().next().value
+            if (oldest) seenLiqIdsRef.current.delete(oldest)
+          }
+        }
+        if (ev.coinId === selectedCoinRef.current && nowMs - lastBotLiqSoundRef.current >= 260) {
+          lastBotLiqSoundRef.current = nowMs
+          audio.botLiqPop()
+        }
+      } else if (ev.kind === 'liquidation') {
+        const liq = ev.liquidation
+        if (liq) {
+          if (seenLiqIdsRef.current.has(liq.id)) continue
+          seenLiqIdsRef.current.add(liq.id)
+          if (seenLiqIdsRef.current.size > 200) {
+            const oldest = seenLiqIdsRef.current.values().next().value
+            if (oldest) seenLiqIdsRef.current.delete(oldest)
+          }
+        }
+        const coinName = COIN_BY_ID[ev.coinId]?.name ?? ev.coinId
+        const sideLabel = liq?.side === 'short' ? '공매도' : '롱'
+        audio.liquidation()
+        triggerHaptic('alert', mutedRef.current)
+        enqueueToast(
+          ev.coinId !== selectedCoinRef.current
+            ? `💥 ${coinName} ${liq?.leverage ?? ''}배 ${sideLabel} 강제 청산!`
+            : `💥 ${liq?.leverage ?? ''}배 ${sideLabel} 강제 청산!`
+        )
+        syncScoreNow()
+      } else if (ev.kind === 'nearLiquidation') {
+        audio.dangerPing()
+        triggerHaptic('alert', mutedRef.current)
+        if (ev.coinId !== selectedCoinRef.current) {
+          const coinName = COIN_BY_ID[ev.coinId]?.name ?? ev.coinId
+          enqueueToast(`⚠ ${coinName} 청산 임박 (거리 ${(ev.value ?? 0).toFixed(1)}%)`)
+        }
+      } else if (ev.kind === 'nearMiss') {
+        audio.nearMissSurvive()
+        triggerHaptic('profit', mutedRef.current)
+        const closest = (ev.value ?? 0).toFixed(1)
+        if (ev.coinId === selectedCoinRef.current) {
+          showSurvivalBanner(`청산가 ${closest}% 앞에서 생존!`)
+        } else {
+          const coinName = COIN_BY_ID[ev.coinId]?.name ?? ev.coinId
+          enqueueToast(`${coinName} 청산가 ${closest}% 앞에서 생존!`)
+        }
+      } else if (ev.kind === 'rug' || ev.kind === 'milestone' || ev.kind === 'loss') {
+        playEvent(ev, selectedCoinRef.current)
+      }
+    }
+  }
+
+  const consumeNotifications = (heldBefore: Set<string>) => {
+    const m = marketRef.current
+    const audio = audioRef.current
+    for (const n of m.notifications) {
+      if (seenNotifIdsRef.current.has(n.id)) continue
+      seenNotifIdsRef.current.add(n.id)
+      if (seenNotifIdsRef.current.size > 160) {
+        const oldest = seenNotifIdsRef.current.values().next().value
+        if (oldest) seenNotifIdsRef.current.delete(oldest)
+      }
+
+      // Player forced liquidation already handled once via ev.kind === 'liquidation'
+      if (n.kind === 'squeeze' && n.isSelf && n.tone === 'danger') continue
+
+      if (n.kind === 'rug') {
+        const archived = m.graveyard.find(g => g.coinId === n.coinId && Math.abs(g.delistedAt - n.at) < 0.05)
+        if (archived?.receipt) {
+          const delistKey = `${archived.coinId}-${archived.season}`
+          if (!seenDelistKeysRef.current.has(delistKey)) {
+            seenDelistKeysRef.current.add(delistKey)
+            const hasFrozenShort = m.player.tradeLog.some(
+              l => l.coinId === n.coinId && l.frozenAtHalt && Math.abs(l.at - n.at) < 0.05
+            )
+            if (archived.receipt.defensePrice != null || (archived.receipt.pnl > 0 && !hasFrozenShort)) {
+              applyMissionResult(recordDelistSurvival(syncMissionDay()))
+            }
+          }
+        }
+        if (n.coinId !== selectedCoinRef.current && heldBefore.has(n.coinId)) {
+          const coinDef = COIN_BY_ID[n.coinId]
+          enqueueToast(`보유 종목 ${coinDef?.name ?? n.coinId} 상장폐지!`)
+          triggerHaptic('alert', mutedRef.current)
+          audio.rugpull()
+        }
+      } else {
+        enqueueToast(n.text)
+        if (n.kind === 'exit') {
+          if (n.tone === 'up') {
+            audio.profit(false)
+            triggerHaptic('profit', mutedRef.current)
+          } else {
+            audio.loss()
+            triggerHaptic('loss', mutedRef.current)
+          }
+          syncScoreNow()
+        } else if (n.tone === 'danger') {
+          audio.loss()
+          triggerHaptic('loss', mutedRef.current)
+        }
+      }
+    }
+  }
+
+  const checkBankruptcy = (nowMs: number) => {
+    const m = marketRef.current
+    if (!rescueActiveRef.current && isBankrupt(m)) {
+      rescueActiveRef.current = true
+      rescueStartRef.current = nowMs
+      rescueTapsRef.current = 0
+      setRescueTaps(0)
+      setRescueLeft(RESCUE_DURATION_SEC)
+      setRescueOpen(true)
+      syncScoreNow()
+    }
+  }
+
+  handlersRef.current = { processSimEvents, consumeNotifications, checkBankruptcy }
+
+  // Auto guest session & realtime WebSocket connection (gracefully falls back to local sim)
+  useEffect(() => {
+    let cancelled = false
+
+    const applyBlockedSet = (ids: string[]) => {
+      const next = new Set(ids)
+      blockedIdsRef.current = next
+      setBlockedIds(next)
+    }
+
+    const bootstrap = async () => {
+      let account = null
+      try {
+        account = await fetchMe()
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          try {
+            const storedGuestId = loadStorage(GUEST_ID_KEY) || undefined
+            const session = await createGuestSession(storedGuestId)
+            saveStorage(GUEST_ID_KEY, session.guestId)
+            account = session
+          } catch {
+            return
+          }
+        } else {
+          return
+        }
+      }
+      if (cancelled || !account) return
+
+      myPublicIdRef.current = account.publicId
+      setMyPublicId(account.publicId)
+      const cleanedNick = sanitizeNickname(account.nickname, '익명개미')
+      setNickname(cleanedNick)
+      marketRef.current.player.nickname = cleanedNick
+      saveStorage(NICK_KEY, cleanedNick)
+
+      void fetchBlocks()
+        .then(res => {
+          if (cancelled) return
+          setBlockedUsers(res.blocks)
+          applyBlockedSet(res.blocks.map(b => b.publicId))
+        })
+        .catch(() => {})
+
+      const client = connectMarketSocket({
+        onOpen: () => {
+          if (cancelled) return
+          wsConnectedRef.current = true
+          setWsMode('live')
+          const cur = selectedCoinRef.current
+          if (cur) client.subscribe(cur)
+        },
+        onClose: () => {
+          if (cancelled) return
+          wsConnectedRef.current = false
+          setWsMode('local')
+        },
+        onMessage: msg => {
+          if (cancelled) return
+          const offset = msg.serverTime - Date.now()
+          serverOffsetMsRef.current = offset
+          setServerOffsetMs(offset)
+          const m = marketRef.current
+
+          if (msg.type === 'session.ready') {
+            wsConnectedRef.current = true
+            setWsMode('live')
+            myPublicIdRef.current = msg.payload.publicId
+            setMyPublicId(msg.payload.publicId)
+            const nick = sanitizeNickname(msg.payload.nickname, '익명개미')
+            setNickname(nick)
+            m.player.nickname = nick
+            applyBlockedSet(msg.payload.blockedUserIds)
+          } else if (msg.type === 'market.snapshot') {
+            applyMarketSnapshot(m, msg.payload, msg.serverTime)
+            setTick(v => (v + 1) % 1_000_000)
+          } else if (msg.type === 'room.snapshot') {
+            const chats = applyRoomSnapshot(m, msg.payload, msg.serverTime)
+            const visible = filterVisibleChats(chats, blockedIdsRef.current)
+            setRoomChatsByCoin(prev => ({ ...prev, [msg.payload.coinId]: visible }))
+            setTick(v => (v + 1) % 1_000_000)
+          } else if (msg.type === 'market.tick') {
+            const heldBefore = new Set<string>(
+              Object.keys(m.player.positions).filter(id => !!m.player.positions[id])
+            )
+            const events = applyMarketTick(m, msg.payload, msg.serverTime)
+            handlersRef.current.processSimEvents(events, performance.now())
+            handlersRef.current.consumeNotifications(heldBefore)
+            handlersRef.current.checkBankruptcy(performance.now())
+            setTick(v => (v + 1) % 1_000_000)
+          } else if (msg.type === 'room.delisted') {
+            const heldBefore = new Set<string>(
+              Object.keys(m.player.positions).filter(id => !!m.player.positions[id])
+            )
+            const events = applyRoomDelisted(m, msg.payload, msg.serverTime)
+            handlersRef.current.processSimEvents(events, performance.now())
+            handlersRef.current.consumeNotifications(heldBefore)
+            handlersRef.current.checkBankruptcy(performance.now())
+            setTick(v => (v + 1) % 1_000_000)
+          } else if (msg.type === 'room.relisted') {
+            const { oldCoinId, newCoinId } = applyRoomRelisted(m, msg.payload, msg.serverTime)
+            if (oldCoinId !== newCoinId) {
+              setRoomChatsByCoin(prev => {
+                if (!(oldCoinId in prev)) return prev
+                const next = { ...prev }
+                delete next[oldCoinId]
+                return next
+              })
+            }
+            if (selectedCoinRef.current === oldCoinId) {
+              if (oldCoinId !== newCoinId) {
+                closeAllSheets()
+                clearSurvivalBanner()
+                lastHeroPriceRef.current = null
+                setRoomTab('chart')
+                selectedCoinRef.current = newCoinId
+                setSelectedCoinId(newCoinId)
+                const nextDef = COIN_BY_ID[newCoinId]
+                enqueueToast(`${nextDef?.name ?? msg.payload.coin.name} 신규 상장! 화면 전환`)
+              }
+              client.subscribe(newCoinId)
+            }
+            setTick(v => (v + 1) % 1_000_000)
+          } else if (msg.type === 'chat.message') {
+            if (blockedIdsRef.current.has(msg.payload.senderId)) return
+            setRoomChatsByCoin(prev => ({
+              ...prev,
+              [msg.payload.coinId]: appendUniqueChat(prev[msg.payload.coinId] ?? [], msg.payload, 50)
+            }))
+          } else if (msg.type === 'error') {
+            showToast(wsErrorMessage(msg.payload))
+          }
+        }
+      })
+      socketRef.current = client
+    }
+
+    void bootstrap()
+
+    return () => {
+      cancelled = true
+      wsConnectedRef.current = false
+      socketRef.current?.close()
+      socketRef.current = null
+    }
+  }, [])
+
+  // Subscribe/unsubscribe room channel on coin selection or live reconnect
+  useEffect(() => {
+    const client = socketRef.current
+    if (!client || wsMode !== 'live') return
+    if (selectedCoinId) client.subscribe(selectedCoinId)
+    else client.unsubscribe()
+  }, [selectedCoinId, wsMode])
 
   const openRoom = (coinId: string) => {
     audioRef.current.unlock()
@@ -471,149 +838,34 @@ export function App() {
           ? m.rooms[curCoinId].nextCoinId
           : null
 
-      // Step simulation at full 60fps so ChartCanvas candlestick movement glides smoothly
-      const events = stepMarket(m, dt)
+      let events: SimEvent[] = []
+      if (wsConnectedRef.current) {
+        // Server owns prices/candles/delistings while WS is connected; advance local clock smoothly for timers.
+        m.nowSec += dt
+      } else {
+        // Step local simulation at full 60fps so ChartCanvas candlestick movement glides smoothly.
+        events = stepMarket(m, dt)
 
-      // Auto-transition seamlessly when a delisted room rotates
-      if (curCoinId && !m.rooms[curCoinId]) {
-        closeAllSheets()
-        clearSurvivalBanner()
-        lastHeroPriceRef.current = null
-        setRoomTab('chart')
-        if (viewingDelistedNext && m.rooms[viewingDelistedNext]) {
-          selectedCoinRef.current = viewingDelistedNext
-          setSelectedCoinId(viewingDelistedNext)
-          const nextDef = COIN_BY_ID[viewingDelistedNext]
-          enqueueToast(`${nextDef?.name ?? viewingDelistedNext} 신규 상장! 화면 전환`)
-        } else {
-          selectedCoinRef.current = null
-          setSelectedCoinId(null)
-        }
-      }
-
-      // Sync missions from newly settled tradeLog items (excluding frozen-halt short profits)
-      syncMissionsFromTradeLog()
-
-      for (const ev of events) {
-        if (ev.kind === 'shortSqueeze' || ev.kind === 'longFlush') {
-          if (ev.coinId === selectedCoinRef.current) {
-            playEvent(ev, selectedCoinRef.current)
-            triggerHaptic('tap', mutedRef.current)
-          }
-        } else if (ev.kind === 'botLiquidation') {
-          const liqId = ev.liquidation?.id
-          if (liqId) {
-            if (seenLiqIdsRef.current.has(liqId)) continue
-            seenLiqIdsRef.current.add(liqId)
-            if (seenLiqIdsRef.current.size > 200) {
-              const oldest = seenLiqIdsRef.current.values().next().value
-              if (oldest) seenLiqIdsRef.current.delete(oldest)
-            }
-          }
-          if (ev.coinId === selectedCoinRef.current && now - lastBotLiqSoundRef.current >= 260) {
-            lastBotLiqSoundRef.current = now
-            audio.botLiqPop()
-          }
-        } else if (ev.kind === 'liquidation') {
-          const liq = ev.liquidation
-          if (liq) {
-            if (seenLiqIdsRef.current.has(liq.id)) continue
-            seenLiqIdsRef.current.add(liq.id)
-            if (seenLiqIdsRef.current.size > 200) {
-              const oldest = seenLiqIdsRef.current.values().next().value
-              if (oldest) seenLiqIdsRef.current.delete(oldest)
-            }
-          }
-          const coinName = COIN_BY_ID[ev.coinId]?.name ?? ev.coinId
-          const sideLabel = liq?.side === 'short' ? '공매도' : '롱'
-          audio.liquidation()
-          triggerHaptic('alert', mutedRef.current)
-          enqueueToast(
-            ev.coinId !== selectedCoinRef.current
-              ? `💥 ${coinName} ${liq?.leverage ?? ''}배 ${sideLabel} 강제 청산!`
-              : `💥 ${liq?.leverage ?? ''}배 ${sideLabel} 강제 청산!`
-          )
-          syncScoreNow()
-        } else if (ev.kind === 'nearLiquidation') {
-          audio.dangerPing()
-          triggerHaptic('alert', mutedRef.current)
-          if (ev.coinId !== selectedCoinRef.current) {
-            const coinName = COIN_BY_ID[ev.coinId]?.name ?? ev.coinId
-            enqueueToast(`⚠ ${coinName} 청산 임박 (거리 ${(ev.value ?? 0).toFixed(1)}%)`)
-          }
-        } else if (ev.kind === 'nearMiss') {
-          audio.nearMissSurvive()
-          triggerHaptic('profit', mutedRef.current)
-          const closest = (ev.value ?? 0).toFixed(1)
-          if (ev.coinId === selectedCoinRef.current) {
-            showSurvivalBanner(`청산가 ${closest}% 앞에서 생존!`)
+        // Auto-transition seamlessly when a delisted room rotates in local mode.
+        if (curCoinId && !m.rooms[curCoinId]) {
+          closeAllSheets()
+          clearSurvivalBanner()
+          lastHeroPriceRef.current = null
+          setRoomTab('chart')
+          if (viewingDelistedNext && m.rooms[viewingDelistedNext]) {
+            selectedCoinRef.current = viewingDelistedNext
+            setSelectedCoinId(viewingDelistedNext)
+            const nextDef = COIN_BY_ID[viewingDelistedNext]
+            enqueueToast(`${nextDef?.name ?? viewingDelistedNext} 신규 상장! 화면 전환`)
           } else {
-            const coinName = COIN_BY_ID[ev.coinId]?.name ?? ev.coinId
-            enqueueToast(`${coinName} 청산가 ${closest}% 앞에서 생존!`)
-          }
-        } else if (ev.kind === 'rug' || ev.kind === 'milestone' || ev.kind === 'loss') {
-          playEvent(ev, selectedCoinRef.current)
-        }
-      }
-
-      // Consume engine notification queue once per ID
-      for (const n of m.notifications) {
-        if (seenNotifIdsRef.current.has(n.id)) continue
-        seenNotifIdsRef.current.add(n.id)
-        if (seenNotifIdsRef.current.size > 160) {
-          const oldest = seenNotifIdsRef.current.values().next().value
-          if (oldest) seenNotifIdsRef.current.delete(oldest)
-        }
-
-        // Player forced liquidation already handled once via ev.kind === 'liquidation'
-        if (n.kind === 'squeeze' && n.isSelf && n.tone === 'danger') continue
-
-        if (n.kind === 'rug') {
-          const archived = m.graveyard.find(g => g.coinId === n.coinId && Math.abs(g.delistedAt - n.at) < 0.05)
-          if (archived?.receipt) {
-            const delistKey = `${archived.coinId}-${archived.season}`
-            if (!seenDelistKeysRef.current.has(delistKey)) {
-              seenDelistKeysRef.current.add(delistKey)
-              const hasFrozenShort = m.player.tradeLog.some(
-                l => l.coinId === n.coinId && l.frozenAtHalt && Math.abs(l.at - n.at) < 0.05
-              )
-              if (archived.receipt.defensePrice != null || (archived.receipt.pnl > 0 && !hasFrozenShort)) {
-                applyMissionResult(recordDelistSurvival(syncMissionDay()))
-              }
-            }
-          }
-          if (n.coinId !== selectedCoinRef.current && heldBefore.has(n.coinId)) {
-            const coinDef = COIN_BY_ID[n.coinId]
-            enqueueToast(`보유 종목 ${coinDef?.name ?? n.coinId} 상장폐지!`)
-            triggerHaptic('alert', mutedRef.current)
-            audio.rugpull()
-          }
-        } else {
-          enqueueToast(n.text)
-          if (n.kind === 'exit') {
-            if (n.tone === 'up') {
-              audio.profit(false)
-              triggerHaptic('profit', mutedRef.current)
-            } else {
-              audio.loss()
-              triggerHaptic('loss', mutedRef.current)
-            }
-            syncScoreNow()
-          } else if (n.tone === 'danger') {
-            audio.loss()
-            triggerHaptic('loss', mutedRef.current)
+            selectedCoinRef.current = null
+            setSelectedCoinId(null)
           }
         }
-      }
 
-      if (!rescueActiveRef.current && isBankrupt(m)) {
-        rescueActiveRef.current = true
-        rescueStartRef.current = now
-        rescueTapsRef.current = 0
-        setRescueTaps(0)
-        setRescueLeft(RESCUE_DURATION_SEC)
-        setRescueOpen(true)
-        syncScoreNow()
+        handlersRef.current.processSimEvents(events, now)
+        handlersRef.current.consumeNotifications(heldBefore)
+        handlersRef.current.checkBankruptcy(now)
       }
 
       if (rescueActiveRef.current) {
@@ -882,6 +1134,160 @@ export function App() {
     setRescueTaps(rescueTapsRef.current)
   }
 
+  const handleSendFreeChat = (coinId: string, rawText: string, side: TradeSide | undefined): boolean => {
+    const trimmed = rawText.trim()
+    if (!trimmed) {
+      showToast('메시지를 입력해 주세요.')
+      return false
+    }
+    if (trimmed.length > 80) {
+      showToast('메시지는 최대 80자까지 입력할 수 있어요.')
+      return false
+    }
+    const safeSide = isPlayerChatSide(side) ? side : undefined
+    const client = socketRef.current
+    if (wsConnectedRef.current && client && client.readyState() === WebSocket.OPEN) {
+      const sent = client.sendChat(coinId, trimmed, safeSide)
+      if (!sent) {
+        showToast('연결 상태를 확인한 뒤 다시 시도해 주세요.')
+        return false
+      }
+      audioRef.current.unlock()
+      audioRef.current.shill(false)
+      return true
+    }
+
+    // Local fallback when backend WebSocket is offline
+    const nowMs = Date.now()
+    if (nowMs - lastLocalChatAtRef.current < 2200) {
+      showToast('잠시 후 다시 메시지를 보낼 수 있어요.')
+      return false
+    }
+    lastLocalChatAtRef.current = nowMs
+    const localMsg: ChatMessageDto = {
+      id: `local-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+      coinId,
+      season: m.rooms[coinId]?.roundNum ?? 1,
+      senderId: myPublicIdRef.current || 'local-self',
+      senderNickname: m.player.nickname,
+      senderSide: safeSide,
+      text: trimmed,
+      createdAt: nowMs
+    }
+    setRoomChatsByCoin(prev => ({
+      ...prev,
+      [coinId]: appendUniqueChat(prev[coinId] ?? [], localMsg, 50)
+    }))
+    audioRef.current.unlock()
+    audioRef.current.shill(false)
+    return true
+  }
+
+  const handleOpenBlockList = () => {
+    setBlockListOpen(true)
+    if (wsMode !== 'live') return
+    setBlocksLoading(true)
+    void fetchBlocks()
+      .then(res => {
+        setBlockedUsers(res.blocks)
+        const next = new Set(res.blocks.map(b => b.publicId))
+        blockedIdsRef.current = next
+        setBlockedIds(next)
+      })
+      .catch(() => {
+        showToast('차단 목록을 불러오지 못했어요.')
+      })
+      .finally(() => setBlocksLoading(false))
+  }
+
+  const handleReportChat = (msg: ChatMessageDto, reason: ReportReason) => {
+    if (wsMode !== 'live') {
+      setReportedIds(prev => new Set(prev).add(msg.id))
+      setChatActionTarget(null)
+      showToast('로컬 모드: 내 화면에서 메시지가 가려졌습니다.')
+      return
+    }
+    setChatActionBusy(true)
+    void reportMessage(msg.id, reason)
+      .then(() => {
+        setReportedIds(prev => new Set(prev).add(msg.id))
+        setChatActionTarget(null)
+        showToast('신고가 접수되었습니다.')
+      })
+      .catch(err => {
+        if (err instanceof ApiError && err.status === 409) {
+          setReportedIds(prev => new Set(prev).add(msg.id))
+          setChatActionTarget(null)
+          showToast('이미 신고한 메시지입니다.')
+        } else {
+          showToast('신고 접수에 실패했어요. 잠시 후 다시 시도해 주세요.')
+        }
+      })
+      .finally(() => setChatActionBusy(false))
+  }
+
+  const handleBlockUser = (msg: ChatMessageDto) => {
+    const applyLocalBlock = () => {
+      const nextIds = new Set(blockedIdsRef.current)
+      nextIds.add(msg.senderId)
+      blockedIdsRef.current = nextIds
+      setBlockedIds(nextIds)
+      setBlockedUsers(prev =>
+        prev.some(u => u.publicId === msg.senderId)
+          ? prev
+          : [{ publicId: msg.senderId, nickname: msg.senderNickname }, ...prev]
+      )
+      setRoomChatsByCoin(prev => {
+        const next: Record<string, ChatMessageDto[]> = {}
+        for (const [cid, list] of Object.entries(prev)) {
+          next[cid] = list.filter(c => c.senderId !== msg.senderId)
+        }
+        return next
+      })
+      setChatActionTarget(null)
+      showToast('차단되었습니다. 차단 관리에서 해제할 수 있습니다.')
+    }
+
+    if (wsMode !== 'live') {
+      applyLocalBlock()
+      return
+    }
+
+    setChatActionBusy(true)
+    void blockUser(msg.senderId)
+      .then(applyLocalBlock)
+      .catch(() => {
+        showToast('차단 처리에 실패했어요. 잠시 후 다시 시도해 주세요.')
+      })
+      .finally(() => setChatActionBusy(false))
+  }
+
+  const handleUnblockUser = (publicId: string) => {
+    setUnblockBusyId(publicId)
+    void unblockUser(publicId)
+      .then(() => {
+        const nextIds = new Set(blockedIdsRef.current)
+        nextIds.delete(publicId)
+        blockedIdsRef.current = nextIds
+        setBlockedIds(nextIds)
+        setBlockedUsers(prev => prev.filter(u => u.publicId !== publicId))
+        const cur = selectedCoinRef.current
+        if (cur) {
+          void fetchRoomChat(cur)
+            .then(res => {
+              const visible = filterVisibleChats(res.messages, blockedIdsRef.current)
+              setRoomChatsByCoin(prev => ({ ...prev, [cur]: visible }))
+            })
+            .catch(() => {})
+        }
+        showToast('차단이 해제되었습니다.')
+      })
+      .catch(() => {
+        showToast('차단 해제에 실패했어요.')
+      })
+      .finally(() => setUnblockBusyId(null))
+  }
+
   const handleSaveNick = (e: React.FormEvent) => {
     e.preventDefault()
     const cleaned = sanitizeNickname(nickname, '익명개미')
@@ -890,12 +1296,29 @@ export function App() {
     saveStorage(NICK_KEY, cleaned)
     setNickSaved(true)
     syncScoreNow(cleaned)
+    if (wsMode === 'live') {
+      void updateProfile(cleaned).catch(() => {})
+    }
     showToast(`닉네임 "${cleaned}" 저장 완료`)
   }
 
   const handleResetAccount = () => {
     const nick = sanitizeNickname(nickname, '익명개미')
-    marketRef.current = createMarket(nick)
+    if (wsConnectedRef.current) {
+      const m = marketRef.current
+      m.player.cash = INITIAL_SEED
+      m.player.positions = {}
+      m.player.realizedPnl = 0
+      m.player.wins = 0
+      m.player.losses = 0
+      m.player.maxMult = 1
+      m.player.betrayals = 0
+      m.player.bankruptcies = 0
+      m.player.tradeLog = []
+      m.player.nickname = nick
+    } else {
+      marketRef.current = createMarket(nick)
+    }
     seenNotifIdsRef.current.clear()
     seenLiqIdsRef.current.clear()
     seenTradeLogIdsRef.current.clear()
@@ -949,6 +1372,13 @@ export function App() {
             </span>
             <span>{COPY.brandName}</span>
           </div>
+          <span
+            className={`conn-pill ${wsMode}`}
+            title={wsMode === 'live' ? '실시간 공용 서버 연결됨' : '로컬 시뮬레이션 모드'}
+          >
+            <span className="conn-dot" aria-hidden="true" />
+            {wsMode === 'live' ? 'LIVE' : '로컬'}
+          </span>
         </div>
         <div className="header-actions">
           <button
@@ -1233,19 +1663,28 @@ export function App() {
 
           {/* Tab Panel Body */}
           <div className="room-body">
-            {roomTab === 'chart' && (
-              <ChartTab
-                selectedRoom={selectedRoom}
-                selectedCoin={selectedCoin}
-                selectedPos={selectedPos}
-                isSelectedDelisted={isSelectedDelisted}
-                nowSec={m.nowSec}
-                timeframeSec={timeframeSec}
-                setTimeframeSec={setTimeframeSec}
-                theme={theme}
-                onShowTalk={() => setRoomTab('talk')}
-              />
-            )}
+            {roomTab === 'chart' && (() => {
+              const roomChats = (roomChatsByCoin[selectedCoin.id] ?? []).filter(
+                c => !blockedIds.has(c.senderId)
+              )
+              const latestChat = roomChats[roomChats.length - 1]
+              return (
+                <ChartTab
+                  selectedRoom={selectedRoom}
+                  selectedCoin={selectedCoin}
+                  selectedPos={selectedPos}
+                  isSelectedDelisted={isSelectedDelisted}
+                  nowSec={m.nowSec}
+                  timeframeSec={timeframeSec}
+                  setTimeframeSec={setTimeframeSec}
+                  theme={theme}
+                  wsMode={wsMode}
+                  latestChat={latestChat}
+                  latestChatReported={latestChat ? reportedIds.has(latestChat.id) : false}
+                  onShowTalk={() => setRoomTab('talk')}
+                />
+              )
+            })()}
 
             {roomTab === 'position' && (
               <PositionTab
@@ -1280,6 +1719,17 @@ export function App() {
                 talkFilter={talkFilter}
                 setTalkFilter={setTalkFilter}
                 handleShill={handleShill}
+                roomChats={roomChatsByCoin[selectedCoin.id] ?? []}
+                myPublicId={myPublicId}
+                wsMode={wsMode}
+                blockedIds={blockedIds}
+                reportedIds={reportedIds}
+                blockedCount={blockedIds.size}
+                nowSec={m.nowSec}
+                serverOffsetMs={serverOffsetMs}
+                onSendChat={handleSendFreeChat}
+                onOpenChatAction={msg => setChatActionTarget(msg)}
+                onOpenBlockList={handleOpenBlockList}
                 nickname={m.player.nickname}
                 cash={m.player.cash}
               />
@@ -1519,6 +1969,29 @@ export function App() {
           missionState={missionState}
           handleClaimMission={handleClaimMission}
           onClose={() => setMissionSheetOpen(false)}
+        />
+      )}
+
+      {/* Chat Report / Block Action Sheet */}
+      {chatActionTarget && (
+        <ChatActionSheet
+          target={chatActionTarget}
+          busy={chatActionBusy}
+          onReport={handleReportChat}
+          onBlock={handleBlockUser}
+          onClose={() => setChatActionTarget(null)}
+        />
+      )}
+
+      {/* Block List Management Sheet */}
+      {blockListOpen && (
+        <BlockListSheet
+          blocks={blockedUsers}
+          loading={blocksLoading}
+          busyId={unblockBusyId}
+          wsMode={wsMode}
+          onUnblock={handleUnblockUser}
+          onClose={() => setBlockListOpen(false)}
         />
       )}
 

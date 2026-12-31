@@ -10,12 +10,15 @@ export default defineConfig({
       '/api': {
         target: workerOrigin,
         changeOrigin: true,
+        ws: true,
         configure(proxy) {
-          proxy.on('proxyReq', (outgoing, incoming) => {
+          const rewriteOrigin = (outgoing: { setHeader: (k: string, v: string) => void }, incoming: { headers: { origin?: string; host?: string } }) => {
             // Forward same-origin Vite requests as same-origin Worker requests.
             const { origin, host } = incoming.headers
             if (host && origin === 'http://' + host) outgoing.setHeader('origin', workerOrigin)
-          })
+          }
+          proxy.on('proxyReq', rewriteOrigin)
+          proxy.on('proxyReqWs', rewriteOrigin)
         }
       }
     }

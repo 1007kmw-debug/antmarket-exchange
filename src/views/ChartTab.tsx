@@ -1,3 +1,4 @@
+import { type ChatMessageDto } from '../api'
 import { type CoinDef } from '../coins'
 import { COPY } from '../copy'
 import { type Position, type RoomState } from '../engine'
@@ -17,6 +18,9 @@ type Props = {
   timeframeSec: TimeframeSec
   setTimeframeSec: (tf: TimeframeSec) => void
   theme: ChartTheme
+  wsMode?: 'live' | 'local'
+  latestChat?: ChatMessageDto
+  latestChatReported?: boolean
   onShowTalk: () => void
 }
 
@@ -29,6 +33,9 @@ export function ChartTab({
   timeframeSec,
   setTimeframeSec,
   theme,
+  wsMode = 'local',
+  latestChat,
+  latestChatReported = false,
   onShowTalk
 }: Props) {
   return (
@@ -179,22 +186,27 @@ export function ChartTab({
         {/* 1-Line Latest 한줄톡 Preview */}
         {(() => {
           const latestMsg = selectedRoom.feed[0]
+          const previewText = latestChat
+            ? latestChatReported
+              ? '신고 접수된 메시지입니다'
+              : `${latestChat.senderNickname || '개미'}: ${latestChat.text}`
+            : latestMsg
+              ? latestMsg.kind === 'shill'
+                ? `${latestMsg.sender || '개미'}: ${latestMsg.text}`
+                : latestMsg.text
+              : '한줄톡에서 의견을 나눠보세요'
           return (
             <button
               type="button"
               className="chat-preview-strip"
               onClick={onShowTalk}
             >
-              <span className="live-pill compact">
+              <span className={`live-pill compact${wsMode === 'local' ? ' is-local' : ''}`}>
                 <span className="live-dot" />
-                LIVE
+                {wsMode === 'live' ? 'LIVE' : '로컬'}
               </span>
               <span className="chat-preview-text">
-                {latestMsg
-                  ? latestMsg.kind === 'shill'
-                    ? `${latestMsg.sender || '개미'}: ${latestMsg.text}`
-                    : latestMsg.text
-                  : '한줄톡에서 의견을 나눠보세요'}
+                {previewText}
               </span>
               <span className="chat-preview-arrow">›</span>
             </button>

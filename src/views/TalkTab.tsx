@@ -1,9 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { type ChatMessageDto } from '../api'
 import { type CoinDef, LONG_SHILLS, SHORT_SHILLS } from '../coins'
 import { COPY } from '../copy'
-import { MEGAPHONE_COST, type Position, type RoomState, type TradeSide } from '../engine'
+import { MEGAPHONE_COST, type FeedItem, type Position, type RoomState, type TradeSide } from '../engine'
 import { formatCompactBean } from '../currency'
+import { formatChatTimeHHMM } from '../marketSync'
 import { AvatarBadge } from '../Icons'
+
+type TimelineItem =
+  | { type: 'chat'; id: string; sortKey: number; chat: ChatMessageDto }
+  | { type: 'feed'; id: string; sortKey: number; item: FeedItem }
 
 type Props = {
   selectedCoin: CoinDef
@@ -13,6 +19,17 @@ type Props = {
   talkFilter: 'all' | 'chat'
   setTalkFilter: (filter: 'all' | 'chat') => void
   handleShill: (id: string, text: string, paid?: boolean) => void
+  roomChats: ChatMessageDto[]
+  myPublicId: string
+  wsMode: 'live' | 'local'
+  blockedIds: ReadonlySet<string>
+  reportedIds: ReadonlySet<string>
+  blockedCount: number
+  nowSec: number
+  serverOffsetMs: number
+  onSendChat: (coinId: string, text: string, side: TradeSide | undefined) => boolean
+  onOpenChatAction: (msg: ChatMessageDto) => void
+  onOpenBlockList: () => void
   nickname: string
   cash: number
 }
@@ -25,27 +42,63 @@ export function TalkTab({
   talkFilter,
   setTalkFilter,
   handleShill,
+  roomChats,
+  myPublicId,
+  wsMode,
+  blockedIds,
+  reportedIds,
+  blockedCount,
+  nowSec,
+  serverOffsetMs,
+  onSendChat,
+  onOpenChatAction,
+  onOpenBlockList,
   nickname,
   cash
 }: Props) {
   const feedScrollRef = useRef<HTMLDivElement | null>(null)
   const feedPinnedRef = useRef(true)
-  const prevLatestFeedIdRef = useRef<string | null>(null)
+  const prevLatestIdRef = useRef<string | null>(null)
+  const clockSnapshotRef = useRef<{ nowSec: number; wallMs: number }>({ nowSec, wallMs: Date.now() })
+  if (Math.abs(nowSec - clockSnapshotRef.current.nowSec) > 0.05) {
+    clockSnapshotRef.current = { nowSec, wallMs: Date.now() }
+  }
 
   const [hasUnreadFeed, setHasUnreadFeed] = useState(false)
+  const [draft, setDraft] = useState('')
 
-  // Extension slot for future mini profile popup (badges, total equity, record)
-  const handleProfileChipClick = (_target: {
-    nickname: string
-    badge?: string
-    isSelf?: boolean
-    side?: TradeSide
-  }) => {}
+  const timeline = useMemo<TimelineItem[]>(() => {
+    const snap = clockSnapshotRef.current
+    const serverNowMs = snap.wallMs + serverOffsetMs
+    const chatItems: TimelineItem[] = roomChats
+      .filter(msg => !blockedIds.has(msg.senderId))
+      .map(chat => ({
+        type: 'chat',
+        id: `chat:${chat.id}`,
+        sortKey: snap.nowSec + (chat.createdAt - serverNowMs) / 1000,
+        chat
+      }))
 
+    const rawFeed = talkFilter === 'chat'
+      ? selectedRoom.feed.filter(i => i.kind === 'shill')
+      : selectedRoom.feed
+    const feedItems: TimelineItem[] = rawFeed.map(item => ({
+      type: 'feed',
+      id: `feed:${item.id}`,
+      sortKey: item.at,
+      item
+    }))
 
-  const filtered = talkFilter === 'chat' ? selectedRoom.feed.filter(i => i.kind === 'shill') : selectedRoom.feed
-  const latestVisibleFeedId = filtered[0]?.id ?? null
-  const latestVisibleFeedIsSelf = !!filtered[0]?.isSelf
+    return [...chatItems, ...feedItems].sort((a, b) => a.sortKey - b.sortKey)
+  }, [roomChats, blockedIds, selectedRoom.feed, talkFilter, serverOffsetMs])
+
+  const latestEntry = timeline[timeline.length - 1]
+  const latestVisibleId = latestEntry?.id ?? null
+  const latestVisibleIsSelf = latestEntry
+    ? latestEntry.type === 'chat'
+      ? latestEntry.chat.senderId === myPublicId || latestEntry.chat.senderId === 'local-self'
+      : !!latestEntry.item.isSelf
+    : false
 
   const scrollFeedToBottom = () => {
     const el = feedScrollRef.current
@@ -66,7 +119,7 @@ export function TalkTab({
   useEffect(() => {
     feedPinnedRef.current = true
     setHasUnreadFeed(false)
-    prevLatestFeedIdRef.current = latestVisibleFeedId
+    prevLatestIdRef.current = latestVisibleId
     const raf = requestAnimationFrame(() => {
       const el = feedScrollRef.current
       if (el) el.scrollTop = el.scrollHeight
@@ -75,10 +128,10 @@ export function TalkTab({
   }, [selectedCoin.id, talkFilter])
 
   useEffect(() => {
-    if (!latestVisibleFeedId) return
-    if (latestVisibleFeedId === prevLatestFeedIdRef.current) return
-    prevLatestFeedIdRef.current = latestVisibleFeedId
-    if (feedPinnedRef.current || latestVisibleFeedIsSelf) {
+    if (!latestVisibleId) return
+    if (latestVisibleId === prevLatestIdRef.current) return
+    prevLatestIdRef.current = latestVisibleId
+    if (feedPinnedRef.current || latestVisibleIsSelf) {
       feedPinnedRef.current = true
       setHasUnreadFeed(false)
       requestAnimationFrame(() => {
@@ -88,10 +141,21 @@ export function TalkTab({
     } else {
       setHasUnreadFeed(true)
     }
-  }, [latestVisibleFeedId, latestVisibleFeedIsSelf])
+  }, [latestVisibleId, latestVisibleIsSelf])
 
-  const renderFeedItems = () => {
-    if (filtered.length === 0) {
+  const submitDraft = () => {
+    const trimmed = draft.trim()
+    if (!trimmed) return
+    const ok = onSendChat(selectedCoin.id, trimmed, selectedPos?.side)
+    if (ok) {
+      setDraft('')
+      feedPinnedRef.current = true
+      setHasUnreadFeed(false)
+    }
+  }
+
+  const renderTimelineItems = () => {
+    if (timeline.length === 0) {
       return (
         <div className="feed-empty-hint">
           {talkFilter === 'chat'
@@ -100,7 +164,66 @@ export function TalkTab({
         </div>
       )
     }
-    return [...filtered].reverse().map(item => {
+
+    return timeline.map(entry => {
+      if (entry.type === 'chat') {
+        const msg = entry.chat
+        const isSelf = msg.senderId === myPublicId || msg.senderId === 'local-self'
+        const isReported = reportedIds.has(msg.id)
+        const sideClass = msg.senderSide ? ` side-${msg.senderSide}` : ''
+        const sideLabel = msg.senderSide === 'long' ? '롱' : msg.senderSide === 'short' ? '공매도' : null
+        const timeStr = formatChatTimeHHMM(msg.createdAt)
+        const canAct = !isSelf && !isReported
+
+        return (
+          <div key={entry.id} className={`feed-chat-row${isSelf ? ' self' : ''}`}>
+            {!isSelf && (
+              <AvatarBadge
+                name={msg.senderNickname || '개미'}
+                side={isReported ? undefined : msg.senderSide}
+                isSelf={false}
+              />
+            )}
+            <div className={`feed-chat-col${isSelf ? ' self' : ''}`}>
+              <div className={`chat-meta-row${isSelf ? ' self' : ''}`}>
+                {canAct ? (
+                  <button
+                    type="button"
+                    className="chat-sender-chip"
+                    onClick={() => onOpenChatAction(msg)}
+                  >
+                    <span className="chat-nick">{msg.senderNickname || '개미'}</span>
+                    {sideLabel && <span className={`chat-badge${sideClass}`}>{sideLabel}</span>}
+                  </button>
+                ) : (
+                  <div className="chat-sender-chip static">
+                    <span className="chat-nick">{isSelf ? '나' : msg.senderNickname || '개미'}</span>
+                    {!isReported && sideLabel && <span className={`chat-badge${sideClass}`}>{sideLabel}</span>}
+                  </div>
+                )}
+                {timeStr && <span className="chat-time tabular">{timeStr}</span>}
+                {canAct && (
+                  <button
+                    type="button"
+                    className="chat-more-btn"
+                    aria-label={`${msg.senderNickname || '사용자'} 메시지 신고 또는 차단`}
+                    onClick={() => onOpenChatAction(msg)}
+                  >
+                    ⋯
+                  </button>
+                )}
+              </div>
+              <div
+                className={`chat-bubble${isSelf ? ' self' : ''}${isReported ? ' reported' : sideClass}`}
+              >
+                {isReported ? '신고 접수된 메시지입니다' : msg.text}
+              </div>
+            </div>
+          </div>
+        )
+      }
+
+      const item = entry.item
       if (item.kind === 'shill') {
         const sideClass = item.senderSide ? ` side-${item.senderSide}` : ''
         const sideLabel = item.senderSide === 'long' ? '롱' : item.senderSide === 'short' ? '공매도' : null
@@ -109,29 +232,20 @@ export function TalkTab({
             ? `@${nickname}`
             : null
         return (
-          <div key={item.id} className={`feed-chat-row${item.isSelf ? ' self' : ''}`}>
+          <div key={entry.id} className={`feed-chat-row${item.isSelf ? ' self' : ''}`}>
             {!item.isSelf && (
               <AvatarBadge name={item.sender || '개미'} side={item.senderSide} isSelf={false} />
             )}
             <div className={`feed-chat-col${item.isSelf ? ' self' : ''}`}>
-              <button
-                type="button"
-                className="chat-sender-chip"
-                onClick={() =>
-                  handleProfileChipClick({
-                    nickname: item.sender || '',
-                    badge: item.senderBadge,
-                    isSelf: item.isSelf,
-                    side: item.senderSide
-                  })
-                }
-              >
-                <span className="chat-nick">{item.isSelf ? '나' : item.sender || '개미'}</span>
-                {sideLabel && <span className={`chat-badge${sideClass}`}>{sideLabel}</span>}
-                {!sideLabel && item.senderBadge && (
-                  <span className="chat-badge">{item.senderBadge}</span>
-                )}
-              </button>
+              <div className={`chat-meta-row${item.isSelf ? ' self' : ''}`}>
+                <div className="chat-sender-chip static">
+                  <span className="chat-nick">{item.isSelf ? '나' : item.sender || '개미'}</span>
+                  {sideLabel && <span className={`chat-badge${sideClass}`}>{sideLabel}</span>}
+                  {!sideLabel && item.senderBadge && (
+                    <span className="chat-badge">{item.senderBadge}</span>
+                  )}
+                </div>
+              </div>
               <div className={`chat-bubble${item.isSelf ? ' self' : ''}${sideClass}`}>
                 {mentionToken ? (
                   <>
@@ -149,7 +263,7 @@ export function TalkTab({
 
       if (item.kind === 'entry' || item.kind === 'rumor') {
         return (
-          <div key={item.id} className="feed-sys">
+          <div key={entry.id} className="feed-sys">
             {item.kind === 'rumor' ? `안내 · ${item.text}` : item.text}
           </div>
         )
@@ -170,7 +284,7 @@ export function TalkTab({
           ? item.text.match(/^(\[[^\]]+\])\s*(.*?)(?:\s*·\s*(손익\s*[+-]?[\d,]+콩))?$/)
           : null
         return (
-          <div key={item.id} className="feed-exit-row">
+          <div key={entry.id} className="feed-exit-row">
             <span className={`feed-exit-pill tabular ${exitToneClass}`}>
               <span className={`feed-pill-dot ${exitToneClass}`} aria-hidden="true" />
               {mStd ? (
@@ -197,7 +311,7 @@ export function TalkTab({
         if (item.kind === 'squeeze' && item.tone === 'danger') {
           const mLiq = cleaned.match(/^(.*?)\s*(강제 청산)!?$/)
           return (
-            <div key={item.id} className="feed-event-row">
+            <div key={entry.id} className="feed-event-row">
               <span className={`feed-event-chip liq${item.isSelf ? ' is-self' : ''}`}>
                 <span className="feed-pill-dot warn" aria-hidden="true" />
                 {mLiq ? (
@@ -218,7 +332,7 @@ export function TalkTab({
         const actionWord = mWhale ? mWhale[2] : ''
         const whaleTone = /익절|롱/.test(actionWord) ? 'up' : /숏|손절/.test(actionWord) ? 'down' : 'gold'
         return (
-          <div key={item.id} className="feed-event-row">
+          <div key={entry.id} className="feed-event-row">
             <span className={`feed-event-chip whale${item.isSelf ? ' is-self' : ''}`}>
               <span className="feed-pill-dot gold" aria-hidden="true" />
               {mWhale ? (
@@ -235,35 +349,73 @@ export function TalkTab({
       }
 
       return (
-        <div key={item.id} className={`feed-banner kind-${item.kind} tone-${item.tone}`}>
+        <div key={entry.id} className={`feed-banner kind-${item.kind} tone-${item.tone}`}>
           {item.text}
         </div>
       )
     })
   }
 
-  const renderQuickTalkBar = (coinId: string, side: TradeSide | undefined) => {
+  const renderBottomComposer = (coinId: string, side: TradeSide | undefined) => {
     const shills = side === 'short' ? SHORT_SHILLS.slice(0, 2) : LONG_SHILLS.slice(0, 2)
     return (
-      <div className="feed-quick-bar">
-        {shills.map(txt => (
+      <div className="talk-bottom-dock">
+        <div className="feed-quick-bar slim">
+          {shills.map(txt => (
+            <button
+              key={txt}
+              type="button"
+              className="shill-btn slim"
+              onClick={() => handleShill(coinId, txt, false)}
+            >
+              {txt}
+            </button>
+          ))}
           <button
-            key={txt}
             type="button"
-            className="shill-btn"
-            onClick={() => handleShill(coinId, txt, false)}
+            className="shill-btn slim paid"
+            disabled={cash < MEGAPHONE_COST}
+            onClick={() => handleShill(coinId, '', true)}
           >
-            {txt}
+            {COPY.paidBroadcastLabel(formatCompactBean(MEGAPHONE_COST))}
           </button>
-        ))}
-        <button
-          type="button"
-          className="shill-btn paid"
-          disabled={cash < MEGAPHONE_COST}
-          onClick={() => handleShill(coinId, '', true)}
+        </div>
+        <form
+          className="chat-composer"
+          onSubmit={e => {
+            e.preventDefault()
+            submitDraft()
+          }}
         >
-          {COPY.paidBroadcastLabel(formatCompactBean(MEGAPHONE_COST))}
-        </button>
+          <div className="chat-input-wrap">
+            <input
+              type="text"
+              className="chat-input"
+              maxLength={80}
+              value={draft}
+              onChange={e => setDraft(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                }
+              }}
+              placeholder="의견을 입력해 보세요 (최대 80자)"
+              aria-label="한줄톡 메시지 입력"
+              autoComplete="off"
+              enterKeyHint="send"
+            />
+            {draft.length >= 60 && (
+              <span className="chat-count tabular">{draft.length}/80</span>
+            )}
+          </div>
+          <button
+            type="submit"
+            className="chat-send-btn"
+            disabled={draft.trim().length === 0}
+          >
+            전송
+          </button>
+        </form>
       </div>
     )
   }
@@ -271,37 +423,47 @@ export function TalkTab({
   return (
     <div className="talk-tab-wrap">
       <div className="feed-header">
-        <span className="live-pill">
+        <span className={`live-pill${wsMode === 'local' ? ' is-local' : ''}`}>
           <span className="live-dot" />
-          LIVE
+          {wsMode === 'live' ? 'LIVE' : '로컬'}
         </span>
         <span className="feed-header-title">한줄톡</span>
         <span className="feed-header-count tabular">{selectedRoom.riders}명</span>
-        <div className="talk-filter-seg" role="tablist" aria-label="한줄톡 필터">
+        <div className="feed-header-right">
           <button
             type="button"
-            role="tab"
-            aria-selected={talkFilter === 'all'}
-            className={`talk-filter-btn${talkFilter === 'all' ? ' active' : ''}`}
-            onClick={() => setTalkFilter('all')}
+            className="talk-block-btn"
+            onClick={onOpenBlockList}
           >
-            전체
+            <span>차단 관리</span>
+            {blockedCount > 0 && <span className="talk-block-count tabular">{blockedCount}</span>}
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={talkFilter === 'chat'}
-            className={`talk-filter-btn${talkFilter === 'chat' ? ' active' : ''}`}
-            onClick={() => setTalkFilter('chat')}
-          >
-            채팅만
-          </button>
+          <div className="talk-filter-seg" role="tablist" aria-label="한줄톡 필터">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={talkFilter === 'all'}
+              className={`talk-filter-btn${talkFilter === 'all' ? ' active' : ''}`}
+              onClick={() => setTalkFilter('all')}
+            >
+              전체
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={talkFilter === 'chat'}
+              className={`talk-filter-btn${talkFilter === 'chat' ? ' active' : ''}`}
+              onClick={() => setTalkFilter('chat')}
+            >
+              채팅만
+            </button>
+          </div>
         </div>
       </div>
       <div className="room-feed-stage">
         <div ref={feedScrollRef} className="room-feed" onScroll={handleFeedScroll}>
           <div className="room-feed-list">
-            {renderFeedItems()}
+            {renderTimelineItems()}
           </div>
         </div>
         {hasUnreadFeed && (
@@ -314,7 +476,7 @@ export function TalkTab({
           </button>
         )}
       </div>
-      {!isSelectedDelisted && renderQuickTalkBar(selectedCoin.id, selectedPos?.side)}
+      {!isSelectedDelisted && renderBottomComposer(selectedCoin.id, selectedPos?.side)}
     </div>
   )
 }
