@@ -86,6 +86,16 @@ import {
   serverPositionToUiPosition,
   shouldApplyPortfolioVersion
 } from './tradingAdapter'
+import {
+  LIQUIDATION_POPUP_TTL_MS,
+  buildLiquidationNoticeFromLocalEvent,
+  buildLiquidationNoticeFromReceipt,
+  formatLiquidationNoticeText,
+  resolveLiquidationPopupState,
+  shouldShowFloatingRescueChip,
+  shouldSuppressGenericToastForReason,
+  type LiquidationNotice
+} from './liquidationPopup'
 import { kstTodayKey, sanitizeNickname, type LeaderboardStats } from './leaderboard'
 import {
   claimMissionReward,
@@ -120,6 +130,7 @@ import { SwitcherSheet } from './sheets/SwitcherSheet'
 import { MissionSheet } from './sheets/MissionSheet'
 import { ChatActionSheet } from './sheets/ChatActionSheet'
 import { BlockListSheet } from './sheets/BlockListSheet'
+import { LiquidationDetailSheet } from './sheets/LiquidationDetailSheet'
 import { ChartTab } from './views/ChartTab'
 import { PositionTab, type OrderFilter } from './views/PositionTab'
 import { InfoTab } from './views/InfoTab'
@@ -322,6 +333,12 @@ export function App() {
   const marketSpeedRef = useRef<MarketSpeed>(marketSpeed)
   const [talkFilter, setTalkFilter] = useState<'all' | 'chat'>('all')
   const [toast, setToast] = useState<string | null>(null)
+  const [liquidationNotice, setLiquidationNotice] = useState<LiquidationNotice | null>(null)
+  const liquidationNoticeRef = useRef<LiquidationNotice | null>(null)
+  liquidationNoticeRef.current = liquidationNotice
+  const [liquidationDetail, setLiquidationDetail] = useState<LiquidationNotice | null>(null)
+  const liqPopupDeduperRef = useLazyRef(() => createReceiptDeduper(120))
+  const offlineBankruptNotifiedRef = useRef(false)
   const [wsMode, setWsMode] = useState<'live' | 'local'>('local')
   const [connState, setConnState] = useState<'offline' | 'live' | 'reconnecting'>('offline')
   const connStateRef = useRef<'offline' | 'live' | 'reconnecting'>('offline')
@@ -614,6 +631,31 @@ export function App() {
     return true
   }
 
+  const presentLiquidationNotice = (incoming: LiquidationNotice | null) => {
+    const next = resolveLiquidationPopupState(
+      liquidationNoticeRef.current,
+      incoming,
+      liqPopupDeduperRef.current,
+      Date.now()
+    )
+    if (next !== liquidationNoticeRef.current) {
+      liquidationNoticeRef.current = next
+      setLiquidationNotice(next)
+    }
+  }
+
+  useEffect(() => {
+    if (!liquidationNotice) return
+    const remainingMs = Math.max(16, liquidationNotice.expiresAtMs - Date.now())
+    const timerId = window.setTimeout(() => {
+      if (liquidationNoticeRef.current?.id === liquidationNotice.id) {
+        liquidationNoticeRef.current = null
+        setLiquidationNotice(null)
+      }
+    }, remainingMs)
+    return () => window.clearTimeout(timerId)
+  }, [liquidationNotice?.id, liquidationNotice?.expiresAtMs])
+
   const handleServerFeedback = (payload: PortfolioUpdatePayload, immediate = false) => {
     const key = dedupKeyForUpdate(payload)
     if (!receiptDeduperRef.current.markIfNew(key)) return
@@ -628,11 +670,21 @@ export function App() {
     else if (fb.audio === 'rescue') audio.rescueDone()
 
     if (fb.haptic !== 'none') triggerHaptic(fb.haptic, mutedRef.current)
-    if (immediate) showToast(fb.toast)
-    else enqueueToast(fb.toast)
+    if (shouldSuppressGenericToastForReason(payload.reason) && payload.receipt) {
+      const notice = buildLiquidationNoticeFromReceipt(
+        payload.receipt,
+        id => COIN_BY_ID[id]?.name ?? id,
+        Date.now(),
+        LIQUIDATION_POPUP_TTL_MS
+      )
+      presentLiquidationNotice(notice)
+    } else {
+      if (immediate) showToast(fb.toast)
+      else enqueueToast(fb.toast)
 
-    if (fb.banner && payload.receipt?.coinId === selectedCoinRef.current) {
-      showSurvivalBanner(fb.banner)
+      if (fb.banner && payload.receipt?.coinId === selectedCoinRef.current) {
+        showSurvivalBanner(fb.banner)
+      }
     }
 
     if (
@@ -670,6 +722,7 @@ export function App() {
     setSettingsOpen(false)
     setChatActionTarget(null)
     setBlockListOpen(false)
+    setLiquidationDetail(null)
   }
 
   const processSimEvents = (events: SimEvent[], nowMs: number) => {
@@ -705,15 +758,15 @@ export function App() {
             if (oldest) seenLiqIdsRef.current.delete(oldest)
           }
         }
-        const coinName = COIN_BY_ID[ev.coinId]?.name ?? ev.coinId
-        const sideLabel = liq?.side === 'short' ? '공매도' : '롱'
         audio.liquidation()
         triggerHaptic('alert', mutedRef.current)
-        enqueueToast(
-          ev.coinId !== selectedCoinRef.current
-            ? `💥 ${coinName} ${liq?.leverage ?? ''}배 ${sideLabel} 강제 청산!`
-            : `💥 ${liq?.leverage ?? ''}배 ${sideLabel} 강제 청산!`
+        const notice = buildLiquidationNoticeFromLocalEvent(
+          ev,
+          id => COIN_BY_ID[id]?.name ?? id,
+          Date.now(),
+          LIQUIDATION_POPUP_TTL_MS
         )
+        presentLiquidationNotice(notice)
         syncScoreNow()
       } else if (ev.kind === 'nearLiquidation') {
         audio.dangerPing()
@@ -791,16 +844,15 @@ export function App() {
     }
   }
 
-  const checkBankruptcy = (nowMs: number) => {
+  const checkBankruptcy = (_nowMs: number) => {
     if (hasConnectedServerRef.current) return
-    const m = marketRef.current
-    if (!rescueActiveRef.current && isBankrupt(m)) {
-      rescueActiveRef.current = true
-      rescueStartRef.current = nowMs
-      rescueTapsRef.current = 0
-      setRescueTaps(0)
-      setRescueLeft(RESCUE_DURATION_SEC)
-      setRescueOpen(true)
+    const bankrupt = isBankrupt(marketRef.current)
+    if (!bankrupt) {
+      offlineBankruptNotifiedRef.current = false
+      return
+    }
+    if (!offlineBankruptNotifiedRef.current) {
+      offlineBankruptNotifiedRef.current = true
       syncScoreNow()
     }
   }
@@ -1326,8 +1378,36 @@ export function App() {
     : calcTotalEquity(m)
   const title = playerTitle(m.player, equity)
   const latestTicker = m.globalTicker[0]
-  const showServerRescue =
+  const isServerBankrupt =
     isServerMode && !!serverWallet && serverPositions.length === 0 && serverWallet.cashBeans < 10_000
+  const isOfflineBankrupt = !isServerMode && isBankrupt(m)
+  const isBankruptNow = isServerMode ? isServerBankrupt : isOfflineBankrupt
+
+  useEffect(() => {
+    if (!isBankruptNow && rescueOpen) {
+      rescueActiveRef.current = false
+      setRescueOpen(false)
+    }
+  }, [isBankruptNow, rescueOpen])
+
+  const openRescueModal = () => {
+    liquidationNoticeRef.current = null
+    setLiquidationNotice(null)
+    setLiquidationDetail(null)
+    if (!isServerMode) {
+      rescueActiveRef.current = true
+      rescueStartRef.current = performance.now()
+      rescueTapsRef.current = 0
+      setRescueTaps(0)
+      setRescueLeft(RESCUE_DURATION_SEC)
+    }
+    setRescueOpen(true)
+  }
+
+  const closeRescueModal = () => {
+    rescueActiveRef.current = false
+    setRescueOpen(false)
+  }
 
   const handleEnter = (coinId: string, side: TradeSide, exactStake: number) => {
     audioRef.current.unlock()
@@ -2107,6 +2187,87 @@ export function App() {
         </div>
       )}
 
+      {/* Non-Blocking Floating Liquidation Popup & Rescue Chip */}
+      {(liquidationNotice ||
+        shouldShowFloatingRescueChip({
+          isBankrupt: isBankruptNow,
+          rescueModalOpen: rescueOpen,
+          hasLiquidationPopup: !!liquidationNotice
+        })) && (
+        <div className="liq-float-wrap" aria-live="polite">
+          {liquidationNotice && (() => {
+            const { headline, subline } = formatLiquidationNoticeText(liquidationNotice)
+            return (
+              <div className="liq-popup-card" role="status">
+                <span className="alert-badge tone-red">청산</span>
+                <button
+                  type="button"
+                  className="liq-popup-body tabular"
+                  onClick={() => {
+                    const target = liquidationNotice
+                    liquidationNoticeRef.current = null
+                    setLiquidationNotice(null)
+                    setLiquidationDetail(target)
+                  }}
+                >
+                  <span className="liq-popup-headline">{headline}</span>
+                  {subline && <span className="liq-popup-subline">{subline}</span>}
+                </button>
+                <div className="liq-popup-actions">
+                  {isBankruptNow ? (
+                    <button
+                      type="button"
+                      className="liq-rescue-btn"
+                      onClick={openRescueModal}
+                    >
+                      복구하기
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="liq-detail-btn"
+                      onClick={() => {
+                        const target = liquidationNotice
+                        liquidationNoticeRef.current = null
+                        setLiquidationNotice(null)
+                        setLiquidationDetail(target)
+                      }}
+                    >
+                      상세
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="liq-close-btn"
+                    aria-label="청산 알림 닫기"
+                    onClick={() => {
+                      liquidationNoticeRef.current = null
+                      setLiquidationNotice(null)
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            )
+          })()}
+
+          {shouldShowFloatingRescueChip({
+            isBankrupt: isBankruptNow,
+            rescueModalOpen: rescueOpen,
+            hasLiquidationPopup: !!liquidationNotice
+          }) && (
+            <button
+              type="button"
+              className="rescue-float-chip"
+              onClick={openRescueModal}
+            >
+              잔고 부족 · 복구하기
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Active / Delisted Coin Room (4-tab matte game structure) */}
       {selectedCoin && selectedRoom ? (
         <div className="room-view">
@@ -2607,11 +2768,37 @@ export function App() {
         />
       )}
 
-      {/* Server-Authoritative Bankruptcy Rescue Modal (20만콩 / 5초 쿨타임) */}
-      {showServerRescue && (
-        <div className="modal-backdrop">
-          <div className="rescue-card">
-            <h2>파산 구제 센터</h2>
+      {/* User-Invoked Liquidation Detail Sheet */}
+      {liquidationDetail && (
+        <LiquidationDetailSheet
+          notice={liquidationDetail}
+          isBankrupt={isBankruptNow}
+          onGoToPositionHistory={coinId => {
+            setLiquidationDetail(null)
+            if (m.rooms[coinId]) {
+              openRoom(coinId)
+              setRoomTab('position')
+              setOrderFilter('exit')
+            } else {
+              setSelectedCoinId(null)
+              setTab('portfolio')
+            }
+          }}
+          onOpenRescue={openRescueModal}
+          onClose={() => setLiquidationDetail(null)}
+        />
+      )}
+
+      {/* Server-Authoritative Bankruptcy Rescue Modal (opt-in, 20만콩 / 5초 쿨타임) */}
+      {isServerBankrupt && rescueOpen && (
+        <div className="modal-backdrop" onClick={closeRescueModal}>
+          <div className="rescue-card" onClick={e => e.stopPropagation()}>
+            <div className="rescue-card-head">
+              <h2>파산 구제 센터</h2>
+              <button type="button" className="order-close-btn" onClick={closeRescueModal}>
+                닫기
+              </button>
+            </div>
             <p>
               보유 {CURRENCY_UNIT}이 1만{CURRENCY_UNIT} 미만이고 열린 포지션이 없습니다.<br />
               서버 검증 후 <strong>20만{CURRENCY_UNIT}</strong>이 지급됩니다.
@@ -2663,11 +2850,16 @@ export function App() {
         </div>
       )}
 
-      {/* Offline Fallback 5-Second Bankruptcy Rescue Modal */}
-      {!isServerMode && rescueOpen && (
-        <div className="modal-backdrop">
-          <div className="rescue-card">
-            <h2>파산 구제 센터</h2>
+      {/* Offline Fallback 5-Second Bankruptcy Rescue Modal (opt-in) */}
+      {!isServerMode && isOfflineBankrupt && rescueOpen && (
+        <div className="modal-backdrop" onClick={closeRescueModal}>
+          <div className="rescue-card" onClick={e => e.stopPropagation()}>
+            <div className="rescue-card-head">
+              <h2>파산 구제 센터</h2>
+              <button type="button" className="order-close-btn" onClick={closeRescueModal}>
+                닫기
+              </button>
+            </div>
             <p>
               보유 {CURRENCY_UNIT}이 모두 소진되었습니다.<br />
               <strong>5초 안에 단기 알바 15회</strong>를 완료해 복구 시드를 확보하세요!
