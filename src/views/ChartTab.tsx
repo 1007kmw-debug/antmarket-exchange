@@ -21,6 +21,7 @@ type Props = {
   wsMode?: 'live' | 'local'
   latestChat?: ChatMessageDto
   latestChatReported?: boolean
+  serverOffsetMs?: number
   onShowTalk: () => void
 }
 
@@ -36,6 +37,7 @@ export function ChartTab({
   wsMode = 'local',
   latestChat,
   latestChatReported = false,
+  serverOffsetMs = 0,
   onShowTalk
 }: Props) {
   return (
@@ -186,15 +188,12 @@ export function ChartTab({
         {/* 1-Line Latest 한줄톡 Preview */}
         {(() => {
           const latestMsg = selectedRoom.feed[0]
-          const previewText = latestChat
-            ? latestChatReported
-              ? '신고 접수된 메시지입니다'
-              : `${latestChat.senderNickname || '개미'}: ${latestChat.text}`
-            : latestMsg
-              ? latestMsg.kind === 'shill'
-                ? `${latestMsg.sender || '개미'}: ${latestMsg.text}`
-                : latestMsg.text
-              : '한줄톡에서 의견을 나눠보세요'
+          const latestChatLocalSec = latestChat
+            ? nowSec + (latestChat.createdAt - (Date.now() + serverOffsetMs)) / 1000
+            : -Infinity
+          const useHumanChat = !!latestChat && (!latestMsg || latestChatLocalSec >= latestMsg.at)
+          const isBotPreview = !useHumanChat && !!latestMsg && latestMsg.kind === 'shill' && !latestMsg.isSelf
+
           return (
             <button
               type="button"
@@ -205,9 +204,27 @@ export function ChartTab({
                 <span className="live-dot" />
                 {wsMode === 'live' ? 'LIVE' : '로컬'}
               </span>
-              <span className="chat-preview-text">
-                {previewText}
-              </span>
+              {isBotPreview && latestMsg ? (
+                <span className="chat-preview-text with-ai">
+                  <span className="chat-preview-sender">{latestMsg.sender || '개미'}</span>
+                  <span className="chat-ai-badge compact" aria-label="AI 봇">
+                    AI
+                  </span>
+                  <span className="chat-preview-msg">{latestMsg.text}</span>
+                </span>
+              ) : (
+                <span className="chat-preview-text">
+                  {useHumanChat && latestChat
+                    ? latestChatReported
+                      ? '신고 접수된 메시지입니다'
+                      : `${latestChat.senderNickname || '개미'}: ${latestChat.text}`
+                    : latestMsg
+                      ? latestMsg.kind === 'shill'
+                        ? `${latestMsg.sender || '개미'}: ${latestMsg.text}`
+                        : latestMsg.text
+                      : '한줄톡에서 의견을 나눠보세요'}
+                </span>
+              )}
               <span className="chat-preview-arrow">›</span>
             </button>
           )

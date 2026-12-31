@@ -20,7 +20,6 @@ import {
   playerTitle,
   setPositionOrders,
   stepMarket,
-  triggerShill,
   type Leverage,
   type SimEvent,
   type TradeSide
@@ -1039,21 +1038,6 @@ export function App() {
     setTick(v => v + 1)
   }
 
-  const handleShill = (coinId: string, text: string, paid = false) => {
-    audioRef.current.unlock()
-    const ev = triggerShill(m, coinId, text, paid)
-    if (!ev) {
-      showToast(
-        paid
-          ? COPY.paidBroadcastShortage(formatCompactBean(MEGAPHONE_COST))
-          : '잠시 후 다시 발언할 수 있어요'
-      )
-      return
-    }
-    playEvent(ev, coinId)
-    setTick(v => v + 1)
-  }
-
   const openOrderSheet = () => {
     if (!selectedCoinId) return
     const pos = m.player.positions[selectedCoinId]
@@ -1681,6 +1665,7 @@ export function App() {
                   wsMode={wsMode}
                   latestChat={latestChat}
                   latestChatReported={latestChat ? reportedIds.has(latestChat.id) : false}
+                  serverOffsetMs={serverOffsetMs}
                   onShowTalk={() => setRoomTab('talk')}
                 />
               )
@@ -1718,7 +1703,6 @@ export function App() {
                 isSelectedDelisted={isSelectedDelisted}
                 talkFilter={talkFilter}
                 setTalkFilter={setTalkFilter}
-                handleShill={handleShill}
                 roomChats={roomChatsByCoin[selectedCoin.id] ?? []}
                 myPublicId={myPublicId}
                 wsMode={wsMode}
@@ -1731,7 +1715,6 @@ export function App() {
                 onOpenChatAction={msg => setChatActionTarget(msg)}
                 onOpenBlockList={handleOpenBlockList}
                 nickname={m.player.nickname}
-                cash={m.player.cash}
               />
             )}
           </div>

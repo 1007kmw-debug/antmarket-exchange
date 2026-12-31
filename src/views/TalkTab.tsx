@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { type ChatMessageDto } from '../api'
-import { type CoinDef, LONG_SHILLS, SHORT_SHILLS } from '../coins'
-import { COPY } from '../copy'
-import { MEGAPHONE_COST, type FeedItem, type Position, type RoomState, type TradeSide } from '../engine'
-import { formatCompactBean } from '../currency'
+import { type CoinDef } from '../coins'
+import { type FeedItem, type Position, type RoomState, type TradeSide } from '../engine'
 import { formatChatTimeHHMM } from '../marketSync'
 import { AvatarBadge } from '../Icons'
 
@@ -18,7 +16,6 @@ type Props = {
   isSelectedDelisted: boolean
   talkFilter: 'all' | 'chat'
   setTalkFilter: (filter: 'all' | 'chat') => void
-  handleShill: (id: string, text: string, paid?: boolean) => void
   roomChats: ChatMessageDto[]
   myPublicId: string
   wsMode: 'live' | 'local'
@@ -31,7 +28,6 @@ type Props = {
   onOpenChatAction: (msg: ChatMessageDto) => void
   onOpenBlockList: () => void
   nickname: string
-  cash: number
 }
 
 export function TalkTab({
@@ -41,7 +37,6 @@ export function TalkTab({
   isSelectedDelisted,
   talkFilter,
   setTalkFilter,
-  handleShill,
   roomChats,
   myPublicId,
   wsMode,
@@ -53,8 +48,7 @@ export function TalkTab({
   onSendChat,
   onOpenChatAction,
   onOpenBlockList,
-  nickname,
-  cash
+  nickname
 }: Props) {
   const feedScrollRef = useRef<HTMLDivElement | null>(null)
   const feedPinnedRef = useRef(true)
@@ -214,7 +208,7 @@ export function TalkTab({
                 )}
               </div>
               <div
-                className={`chat-bubble${isSelf ? ' self' : ''}${isReported ? ' reported' : sideClass}`}
+                className={`chat-bubble is-human${isSelf ? ' self' : ''}${isReported ? ' reported' : sideClass}`}
               >
                 {isReported ? '신고 접수된 메시지입니다' : msg.text}
               </div>
@@ -225,28 +219,40 @@ export function TalkTab({
 
       const item = entry.item
       if (item.kind === 'shill') {
+        const isBot = !item.isSelf
         const sideClass = item.senderSide ? ` side-${item.senderSide}` : ''
         const sideLabel = item.senderSide === 'long' ? '롱' : item.senderSide === 'short' ? '공매도' : null
         const mentionToken =
-          !item.isSelf && nickname && item.text.startsWith(`@${nickname}`)
+          isBot && nickname && item.text.startsWith(`@${nickname}`)
             ? `@${nickname}`
             : null
+        const snap = clockSnapshotRef.current
+        const approxUnixMs = snap.wallMs + serverOffsetMs + (item.at - snap.nowSec) * 1000
+        const botTimeStr = formatChatTimeHHMM(approxUnixMs)
         return (
-          <div key={entry.id} className={`feed-chat-row${item.isSelf ? ' self' : ''}`}>
-            {!item.isSelf && (
+          <div key={entry.id} className={`feed-chat-row${item.isSelf ? ' self' : ''}${isBot ? ' is-bot' : ''}`}>
+            {isBot && (
               <AvatarBadge name={item.sender || '개미'} side={item.senderSide} isSelf={false} />
             )}
             <div className={`feed-chat-col${item.isSelf ? ' self' : ''}`}>
               <div className={`chat-meta-row${item.isSelf ? ' self' : ''}`}>
                 <div className="chat-sender-chip static">
-                  <span className="chat-nick">{item.isSelf ? '나' : item.sender || '개미'}</span>
+                  <span className={isBot ? 'chat-nick is-bot' : 'chat-nick'}>
+                    {item.isSelf ? '나' : item.sender || '개미'}
+                  </span>
+                  {isBot && (
+                    <span className="chat-ai-badge" aria-label="AI 봇">
+                      AI
+                    </span>
+                  )}
                   {sideLabel && <span className={`chat-badge${sideClass}`}>{sideLabel}</span>}
                   {!sideLabel && item.senderBadge && (
                     <span className="chat-badge">{item.senderBadge}</span>
                   )}
                 </div>
+                {botTimeStr && <span className="chat-time tabular">{botTimeStr}</span>}
               </div>
-              <div className={`chat-bubble${item.isSelf ? ' self' : ''}${sideClass}`}>
+              <div className={`chat-bubble${item.isSelf ? ' self' : ''}${isBot ? ' is-bot' : ''}${sideClass}`}>
                 {mentionToken ? (
                   <>
                     <span className="chat-mention">{mentionToken}</span>
@@ -356,69 +362,46 @@ export function TalkTab({
     })
   }
 
-  const renderBottomComposer = (coinId: string, side: TradeSide | undefined) => {
-    const shills = side === 'short' ? SHORT_SHILLS.slice(0, 2) : LONG_SHILLS.slice(0, 2)
-    return (
-      <div className="talk-bottom-dock">
-        <div className="feed-quick-bar slim">
-          {shills.map(txt => (
-            <button
-              key={txt}
-              type="button"
-              className="shill-btn slim"
-              onClick={() => handleShill(coinId, txt, false)}
-            >
-              {txt}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="shill-btn slim paid"
-            disabled={cash < MEGAPHONE_COST}
-            onClick={() => handleShill(coinId, '', true)}
-          >
-            {COPY.paidBroadcastLabel(formatCompactBean(MEGAPHONE_COST))}
-          </button>
+  const renderBottomComposer = () => (
+    <div className="talk-bottom-dock">
+      <form
+        className="chat-composer"
+        onSubmit={e => {
+          e.preventDefault()
+          submitDraft()
+        }}
+      >
+        <div className="chat-input-wrap">
+          <input
+            type="text"
+            className="chat-input"
+            maxLength={80}
+            value={draft}
+            onChange={e => setDraft(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && e.nativeEvent.isComposing) {
+                e.preventDefault()
+              }
+            }}
+            placeholder="의견을 입력해 보세요 (최대 80자)"
+            aria-label="한줄톡 메시지 입력"
+            autoComplete="off"
+            enterKeyHint="send"
+          />
+          {draft.length >= 60 && (
+            <span className="chat-count tabular">{draft.length}/80</span>
+          )}
         </div>
-        <form
-          className="chat-composer"
-          onSubmit={e => {
-            e.preventDefault()
-            submitDraft()
-          }}
+        <button
+          type="submit"
+          className="chat-send-btn"
+          disabled={draft.trim().length === 0}
         >
-          <div className="chat-input-wrap">
-            <input
-              type="text"
-              className="chat-input"
-              maxLength={80}
-              value={draft}
-              onChange={e => setDraft(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                }
-              }}
-              placeholder="의견을 입력해 보세요 (최대 80자)"
-              aria-label="한줄톡 메시지 입력"
-              autoComplete="off"
-              enterKeyHint="send"
-            />
-            {draft.length >= 60 && (
-              <span className="chat-count tabular">{draft.length}/80</span>
-            )}
-          </div>
-          <button
-            type="submit"
-            className="chat-send-btn"
-            disabled={draft.trim().length === 0}
-          >
-            전송
-          </button>
-        </form>
-      </div>
-    )
-  }
+          전송
+        </button>
+      </form>
+    </div>
+  )
 
   return (
     <div className="talk-tab-wrap">
@@ -476,7 +459,7 @@ export function TalkTab({
           </button>
         )}
       </div>
-      {!isSelectedDelisted && renderBottomComposer(selectedCoin.id, selectedPos?.side)}
+      {!isSelectedDelisted && renderBottomComposer()}
     </div>
   )
 }
