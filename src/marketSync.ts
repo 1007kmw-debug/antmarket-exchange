@@ -192,7 +192,8 @@ function toFeedItem(
     at: toLocalSec(dto.at, nowSec, serverTimeMs),
     sender: dto.sender,
     senderBadge: dto.senderBadge,
-    senderSide: dto.senderSide
+    senderSide: dto.senderSide,
+    ...(dto.alert && { alert: dto.alert })
   }
 }
 

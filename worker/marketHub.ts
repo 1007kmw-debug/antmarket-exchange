@@ -41,8 +41,9 @@ import {
 } from './contract.ts'
 import type { D1Database } from './index.ts'
 import { Trading, OrderError, type Exit } from './trading.ts'
+import { MarketDynamics, type AlertItem, type DynamicsSnapshot } from './marketDynamics.ts'
 
-type Checkpoint = { market: MarketState; pending: Exit[]; seq: number }
+type Checkpoint = { market: MarketState; pending: Exit[]; seq: number; dynamics?: DynamicsSnapshot }
 
 export const HUB_INSTANCE_NAME = 'market-v1'
 export const HUB_TICK_MS = 2000
@@ -196,6 +197,12 @@ function serializeFeedItem(
     text: item.text,
     tone: item.tone,
     at: simSecToMs(item.at, marketNowSec, serverTimeMs)
+  }
+  const alert = (item as Partial<AlertItem>).alert
+  if (alert) {
+    const { source, action, side, leverage, sizeTier, count } = alert
+    out.alert = { source, action, side, leverage, sizeTier, count }
+    return out
   }
   if (item.sender !== undefined) out.sender = item.sender
   if (item.senderBadge !== undefined) out.senderBadge = item.senderBadge
@@ -385,6 +392,7 @@ export class MarketHub {
   private readonly createUpgradeResponse: (client: ServerWebSocket) => Response
   readonly market: MarketState
   private readonly trading: Trading
+  private readonly dynamics = new MarketDynamics()
   private tail = Promise.resolve()
   private loaded = false
 
@@ -408,8 +416,24 @@ export class MarketHub {
       for (const ws of this.ctx.getWebSockets()) {
         if (this.getAttachment(ws)?.userId === user) this.send(ws, this.envelope('portfolio.update', update))
       }
+    }, flow => {
+      const coinId = flow.receipt.coinId!
+      const room = this.market.rooms[coinId]
+      // Replays cannot prove the original audience size. Use coarse tiers.
+      const crowded = this.loaded && room && this.hasAudience(coinId) && this.trading.traderCount(room) >= 5
+      this.dynamics.commit(flow, room, this.market.nowSec, crowded)
     })
     this.seedFeedCursors()
+  }
+
+  private hasAudience(coinId: string) {
+    const viewers = new Set<string>()
+    for (const socket of this.ctx.getWebSockets()) {
+      const att = this.getAttachment(socket)
+      if (att?.subscribedCoinId === coinId) viewers.add(att.userId)
+      if (viewers.size >= 5) return true
+    }
+    return false
   }
 
   private seedFeedCursors() {
@@ -506,10 +530,12 @@ export class MarketHub {
         const saved = await this.ctx.storage.get('trading-v1')
         await this.trading.restore()
         if (this.trading.active && !saved) throw new Error('Missing trading checkpoint')
-        if (saved && this.trading.active) {
+        this.dynamics.restore(saved?.dynamics)
+        if (saved && (this.trading.active || saved.dynamics)) {
           Object.assign(this.market, saved.market)
           this.seq = saved.seq
           this.seedFeedCursors()
+          await this.trading.replay(this.dynamics.snapshot.cursor)
           // Already committed exits have no matching open position ID.
           await this.trading.settle(saved.pending)
         }
@@ -522,7 +548,9 @@ export class MarketHub {
   }
 
   private checkpoint(pending: Exit[]) {
-    return this.ctx.storage.put('trading-v1', { market: this.market, pending, seq: this.seq })
+    return this.ctx.storage.put('trading-v1', {
+      market: this.market, pending, seq: this.seq, dynamics: this.dynamics.snapshot
+    })
   }
 
   fetch(request: Request) {
@@ -640,7 +668,8 @@ export class MarketHub {
 
   private async advance(): Promise<void> {
     const sockets = this.ctx.getWebSockets()
-    if (!sockets.length && !this.trading.active) return
+    if (!sockets.length && !this.trading.active && !this.dynamics.pending) return
+    const persistEffects = this.dynamics.pending
     const pending = new Map<string, Exit>()
 
     const pendingEvents: PendingRoomEvent[] = []
@@ -662,7 +691,11 @@ export class MarketHub {
         }
       })
 
-      stepMarket(this.market, HUB_STEP_DT_SEC, this.random)
+      stepMarket(this.market, HUB_STEP_DT_SEC, this.random, room => {
+        const ratio = !room.activeWave && room.phaseElapsed >= room.nextWaveSec
+          ? this.trading.pools(room, pending).shortRatio : undefined
+        return this.dynamics.step(room, this.market.nowSec, ratio)
+      })
       this.trading.evaluate(pending)
 
       for (let idx = 0; idx < this.market.activeCoins.length; idx++) {
@@ -706,6 +739,7 @@ export class MarketHub {
             (prev.status === 'delisted' && curRoom.status === 'active') ||
             curRoom.roundNum > prev.roundNum)
         ) {
+          this.dynamics.reset(prev.id)
           const coinDto = serializeCoinSummary(this.market, curCoin.id, serverTime, this.trading)
           if (coinDto) {
             pendingEvents.push({
@@ -732,7 +766,7 @@ export class MarketHub {
       }
     }
 
-    if (this.trading.active) {
+    if (this.trading.active && pending.size) {
       // Persist the first crossing in this tick before committing any D1 batches.
       const exits = [...pending.values()]
       await this.checkpoint(exits)
@@ -761,17 +795,22 @@ export class MarketHub {
       const room = this.market.rooms[c.id]
       if (!room) continue
       const cursor = this.lastFeedIdByCoin.get(c.id)
-      const fresh: PublicFeedItemDto[] = []
+      const fresh: PublicFeedItemDto[] = this.dynamics.drain(room)
+        .map(f => serializeFeedItem(f, this.market.nowSec, serverTime))
+      // Alerts have a separate queue so cursor resets or 12+ bot items cannot bury them.
       for (const f of room.feed) {
         if (f.id === cursor) break
+        if ('alert' in f) continue
         fresh.push(serializeFeedItem(f, this.market.nowSec, serverTime))
         if (fresh.length >= 12) break
       }
+      fresh.sort((a, b) => b.at - a.at)
       if (room.feed[0]) this.lastFeedIdByCoin.set(c.id, room.feed[0].id)
       if (fresh.length > 0) feedDeltaByCoin.set(c.id, fresh)
     }
 
     this.seq += 1
+    if (this.trading.active || persistEffects || pending.size) await this.checkpoint([])
     for (const ws of sockets) {
       const att = this.getAttachment(ws)
       const subId = att?.subscribedCoinId ?? null

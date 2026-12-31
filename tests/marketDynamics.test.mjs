@@ -1,0 +1,242 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { createMarket, stepMarket } from '../src/engine.ts'
+import { COIN_BY_ID } from '../src/coins.ts'
+import { applyMarketTick, applyRoomSnapshot } from '../src/marketSync.ts'
+import { MarketDynamics, defaults, levels, technicalDrift } from '../worker/marketDynamics.ts'
+import { createFixture } from './hubFixture.mjs'
+
+const base = COIN_BY_ID.mon.basePrice
+const makeMarket = () => createMarket('test', () => 0.5)
+
+test('unchanged 675f120 reference path and RNG sequence with omitted and disabled dynamics', () => {
+  for (const off of [false, true]) {
+    const d = new MarketDynamics(Object.fromEntries(Object.keys(defaults).map(k => [k, false])))
+    let seed = 987, calls = 0
+    const random = () => {
+      calls++
+      return (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32
+    }
+    const m = createMarket('test', random)
+    const hash = createHash('sha256')
+    for (let i = 0; i < 2400; i++) {
+      stepMarket(m, 0.1, random, off ? r => d.step(r, m.nowSec, 1) : undefined)
+      hash.update(JSON.stringify(m.activeCoins.map(c => {
+        const r = m.rooms[c.id]
+        return [r.mult, r.candles.at(-1), r.roundNum]
+      })))
+    }
+    assert.equal(calls, 50782)
+    assert.equal(hash.digest('hex'), 'ff7138f2fc6ea4ab274e9d5a172aaab4a13e8b39743ff8bad2a4abc1e932a2ff')
+  }
+})
+
+let id = 0
+function flow(type = 'open', side = 'long', margin = 500000, user = 'u') {
+  return { user, quantity: margin * 20 / base, feedId: 'alert-' + ++id,
+    receipt: { id: 'receipt-' + id, type, side, leverage: 20, marginBeans: margin, coinId: 'mon', season: 1 } }
+}
+
+function pulse(...flows) {
+  const d = new MarketDynamics()
+  const room = makeMarket().rooms.mon
+  for (const f of flows) d.commit(f, room, 0, false)
+  const samples = Array.from({ length: 21 }, (_, i) => d.step(room, i / 10))
+  const sum = k => samples.reduce((v, x) => v + (x[k] ?? 0), 0)
+  return { samples, shock: sum('logShock'), volume: sum('extraVolume'), alerts: d.drain(room) }
+}
+
+test('exposure direction, partial quantity, exclusions, deduplication and decay', () => {
+  for (const side of ['long','short']) {
+    const sign = side === 'long' ? 1 : -1
+    for (const type of ['open','add']) assert.ok(pulse(flow(type,side)).shock * sign > 0)
+    for (const type of ['half_close','close','tp','sl','liquidation']) {
+      assert.ok(pulse(flow(type,side)).shock * sign < 0)
+    }
+  }
+  const f = flow()
+  const p = pulse(f, f)
+  assert.equal(p.alerts.length, 1)
+  assert.equal(p.volume, f.quantity)
+  assert.equal(pulse(flow('half_close','long',250000)).volume, p.volume / 2)
+  assert.equal(pulse(f, flow('close')).shock, 0)
+  assert.equal(pulse(f, flow('open','short',500000,'other')).shock, 0)
+  assert.equal(pulse(flow('delist_shield'), flow('rescue'), flow('delist_short'), flow('delist_loss')).volume, 0)
+  assert.equal(pulse(flow('open','long',10000)).alerts.length, 0)
+  for (let i = 1; i < 20; i++) assert.ok(p.samples[i].logShock < p.samples[i - 1].logShock)
+  assert.equal(p.samples[20].logShock, undefined)
+  const forced = pulse(flow('liquidation','short'))
+  assert.ok(forced.shock > p.shock)
+  assert.ok(forced.samples[0].logShock > p.samples[0].logShock)
+  const huge = Array.from({ length: 50 }, (_, i) => flow('liquidation','short',1e10,'u'+i))
+  assert.ok(pulse(...huge).shock <= 0.01500001)
+  assert.ok(pulse(...huge.map(f => ({ ...f, user: 'one' }))).shock <= 0.01200001)
+})
+
+test('repeated same-user orders exhaust budget and respect side cooldown', () => {
+  const d = new MarketDynamics(), r = makeMarket().rooms.mon
+  const repeat = time => {
+    d.commit(flow('open','short',1e9),r,time,true)
+    return Array.from({ length:20 }, (_, i) => d.step(r,time + i/10).logShock)
+      .reduce((sum,x) => sum - x,0)
+  }
+  const first = repeat(0)
+  repeat(2)
+  const third = repeat(4)
+  assert.ok(third > 0 && third < first / 5)
+  assert.equal(d.drain(r).length,1)
+  assert.equal(repeat(26),first)
+  assert.equal(d.drain(r).length,1)
+})
+
+test('only completed candles determine levels, volume weakens resistance and EMA acts outside band', () => {
+  const bars = Array.from({ length: 10 }, (_, time) => ({ time, open: 99, high: 100, low: 98, close: 99, volume: 5 }))
+  assert.equal(levels(bars.slice(1)), undefined)
+  bars[4].high = 101
+  bars[6].low = 97
+  bars[8].close = 99.95
+  const normal = levels(bars)
+  assert.deepEqual(normal.pivots, [101,97])
+  Object.assign(bars[9], { high: 1e8, low: 0, close: 55, volume: 1e9 })
+  assert.deepEqual(levels(bars), normal)
+  bars[8].volume = 20
+  const heavy = levels(bars)
+  const flags = { ...defaults, meanReversion: false }
+  assert.ok(technicalDrift(99.95, normal, flags) < technicalDrift(99.95, heavy, flags))
+  assert.ok(technicalDrift(99.95, heavy, flags) < 0)
+  assert.ok(technicalDrift(100.05, normal, flags) > 0)
+  const ema = { ...defaults, supportResistance: false }
+  assert.equal(technicalDrift(normal.ema, normal, ema), 0)
+  assert.equal(technicalDrift(180, normal, ema), -0.0018)
+  assert.equal(technicalDrift(50, normal, ema), 0.0018)
+})
+
+test('combined crowding changes first wave only, shock is recorded in OHLC without sell pressure', () => {
+  for (const ratio of [0,1]) {
+    const market = makeMarket(), room = market.rooms.mon
+    const pools = [room.longPool,room.shortPool]
+    room.nextWaveSec = 0
+    const before = room.candles.at(-1).volume
+    stepMarket(market, 0.1, () => 0.5, r => r === room
+      ? { combinedShortRatio: ratio, logShock: 0.001, extraVolume: 123 } : undefined)
+    assert.equal(room.activeWave.kind, ratio ? 'shortSqueeze' : 'longFlush')
+    assert.deepEqual([room.longPool,room.shortPool], pools)
+    assert.equal(room.sellPressure, 0)
+    const bar = room.candles.at(-1)
+    assert.equal(bar.close, room.mult * base)
+    assert.equal(bar.high, Math.max(bar.open,bar.close))
+    assert.ok(Math.abs(bar.volume - before - (pools[0]+pools[1])*0.005*0.1/bar.close - 123) < 1e-7)
+  }
+})
+
+test('room limits, distinct-user cascade and new season reset', () => {
+  const d = new MarketDynamics(), r = makeMarket().rooms.mon
+  for (let i = 0; i < 8; i++) d.commit(flow('liquidation','short',600000,'u'+i),r,i,true)
+  const alerts = d.drain(r)
+  assert.ok(alerts.length <= 4)
+  assert.equal(alerts[0].alert.sizeTier,'1,000만+')
+  assert.equal(alerts[1].text,'연쇄 청산 · 숏 스퀴즈 · 3건')
+  assert.ok(alerts.every(a => a.kind === 'squeeze' && a.tone === 'danger'))
+  r.roundNum++
+  assert.equal(d.step(r,9).logShock,undefined)
+  assert.equal(d.snapshot.rooms.get('mon').liquidations.size,0)
+  assert.equal(d.snapshot.rooms.get('mon').cooldowns.size,0)
+  assert.equal(d.snapshot.rooms.get('mon').indicators,undefined)
+})
+
+const order = { coinId:'mon', marginBeans:654321, side:'long', leverage:20, idempotencyKey:'unique-secret' }
+async function alarm(fx) {
+  fx.advanceTime(2000)
+  await fx.hub.alarm()
+}
+
+test('manual D1 failure, replay before tick, two private sockets, public snapshot and tick metadata', async t => {
+  const fx = createFixture(t, { random: () => 0.5 })
+  const a = await fx.createGuest('PrivateA'), b = await fx.createGuest('PrivateB')
+  const one = await fx.connectWs(a), two = await fx.connectWs(b)
+  const open = () => fx.sendApi('orders/open','POST',a.cookie,order)
+  fx.sql.exec("CREATE TRIGGER fail BEFORE INSERT ON ledger_entries BEGIN SELECT RAISE(ABORT,'rollback'); END")
+  assert.equal((await open()).status,503)
+  assert.equal(fx.hub.dynamics.pending,false)
+  assert.ok(!fx.hub.market.rooms.mon.feed.some(f => f.alert))
+  fx.sql.exec('DROP TRIGGER fail')
+  const result = await (await open()).json()
+  assert.ok(result.receipt)
+  assert.deepEqual(await (await open()).json(), result)
+  assert.equal(one.sent.filter(m => m.type === 'portfolio.update').length,1)
+  assert.ok(!two.sent.some(m => m.type === 'portfolio.update'))
+  const feedId = fx.hub.market.rooms.mon.feed.find(f => f.alert).id
+  fx.restart()
+  await one.sendClient('room.subscribe',{ coinId:'mon' })
+  await two.sendClient('room.subscribe',{ coinId:'mon' })
+  const snap = two.drain().find(m => m.type === 'room.snapshot')
+  const alerts = snap.payload.feed.filter(f => f.alert)
+  assert.equal(alerts.length,1)
+  assert.equal(alerts[0].id, feedId)
+  assert.equal(alerts[0].kind,'whale')
+  assert.equal(alerts[0].text,'고래 진입 · 롱 · 대형')
+  const raw = JSON.stringify(alerts)
+  for (const key of [a.nickname,a.internalId,a.publicId,result.receipt.id,result.positions[0].id,
+    order.idempotencyKey,'marginBeans','price','realizedPnl','sender','shill']) assert.ok(!raw.includes(key))
+  assert.doesNotMatch(raw,/원|KRW|배팅|한강|폐지 줍기|러그풀|먹튀|!/)
+  assert.deepEqual(Object.keys(alerts[0].alert).sort(),['action','side','sizeTier','source'])
+  assert.equal(fx.sql.prepare('SELECT count(*) n FROM chat_messages').get().n,0)
+  const client = makeMarket()
+  applyRoomSnapshot(client,snap.payload,snap.serverTime)
+  assert.deepEqual(client.rooms.mon.feed.find(f => f.alert).alert,alerts[0].alert)
+  assert.equal(fx.hub.dynamics.snapshot.rooms.get('mon').volume,order.marginBeans * 20 / base)
+  const room = fx.hub.market.rooms.mon
+  for (let i = 0; i < 15; i++) room.feed.unshift({
+    id:'bot-'+i, coinId:'mon', kind:'news', at:fx.hub.market.nowSec, text:'news', tone:'neutral'
+  })
+  await alarm(fx)
+  for (const socket of [one,two]) {
+    const tick = socket.drain().find(m => m.type === 'market.tick')
+    assert.equal(tick.payload.roomFeed.length,12)
+    assert.deepEqual(tick.payload.roomFeed.filter(f => f.alert).map(f => f.id), [feedId])
+    applyMarketTick(client,tick.payload,tick.serverTime)
+    assert.deepEqual(client.rooms.mon.feed.filter(f => f.alert).map(f => f.alert),[alerts[0].alert])
+  }
+  fx.restart()
+  await alarm(fx)
+  assert.equal(fx.hub.dynamics.snapshot.rooms.get('mon').volume,0)
+  assert.ok(!two.drain().find(m => m.type === 'market.tick').payload.roomFeed?.some(f => f.alert))
+})
+
+test('automatic liquidation queues next tick once across failed second batch and cold restart', async t => {
+  const fx = createFixture(t, { random: () => 0.5 })
+  const users = [await fx.createGuest(),await fx.createGuest()]
+  for (const u of users) assert.equal((await fx.sendApi('orders/open','POST',u.cookie,order)).status,200)
+  fx.sql.exec(`CREATE TRIGGER fail_second BEFORE INSERT ON ledger_entries
+    WHEN NEW.type='liquidation' AND EXISTS(SELECT 1 FROM ledger_entries WHERE type='liquidation')
+    BEGIN SELECT RAISE(ABORT,'rollback'); END`)
+  fx.hub.market.rooms.mon.mult = 0.90
+  await assert.rejects(alarm(fx),/rollback/)
+  fx.sql.exec('DROP TRIGGER fail_second')
+  fx.restart()
+  await fx.sendApi('portfolio','GET',users[0].cookie)
+  const queued = () => fx.hub.dynamics.snapshot.rooms.get('mon')
+  assert.equal(queued().volume,2 * order.marginBeans * 20 / base)
+  assert.equal(queued().pending.filter(f => f.alert.action === 'liquidation').length,1)
+  const socket = await fx.connectWs(users[1])
+  await socket.sendClient('room.subscribe',{coinId:'mon'})
+  await alarm(fx)
+  assert.equal(queued().volume,0)
+  assert.ok(queued().pulse < 0)
+  fx.restart()
+  await alarm(fx)
+  assert.equal(queued().volume,0)
+  assert.equal(queued().remaining,0)
+  assert.equal(fx.sql.prepare("SELECT count(*) n FROM ledger_entries WHERE type='liquidation'").get().n,2)
+  const room = fx.hub.market.rooms.mon
+  room.rugAtSec = 0
+  await alarm(fx)
+  room.relistAt = fx.hub.market.nowSec
+  await alarm(fx)
+  assert.equal(fx.hub.market.rooms.mon.roundNum,2)
+  assert.equal(queued().season,2)
+  assert.equal(queued().users.size,0)
+  assert.equal(queued().volume,0)
+  assert.ok(!fx.hub.market.rooms.mon.feed.some(f => f.alert))
+})

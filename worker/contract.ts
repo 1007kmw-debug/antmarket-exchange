@@ -115,7 +115,17 @@ export type PublicGlobalEventDto = {
   endsAt: number
 }
 
+export type PublicAlert = {
+  source: 'bot' | 'anonymousTrader' | 'system'
+  action: 'large_entry' | 'large_exit' | 'liquidation' | 'cascade'
+  side: PublicSide
+  leverage?: number
+  sizeTier?: string
+  count?: number
+}
+
 export type PublicFeedItemDto = {
+  alert?: PublicAlert
   id: string
   coinId: string
   kind: 'shill' | 'entry' | 'exit' | 'whale' | 'betrayal' | 'squeeze' | 'rug' | 'rumor' | 'news'

@@ -3,6 +3,7 @@ import { INITIAL_SEED, RESCUE_DURATION_SEC, completeRescue, type MarketState, ty
 import { calcLeveragedPnl, calcLiquidationPrice, crossesLiquidation, isLeverage } from '../src/leverage.ts'
 import { disallowedText } from './accounts.ts'
 import type { D1Database } from './index.ts'
+import type { Flow } from './marketDynamics.ts'
 import type {
   LeaderboardResponse, PortfolioUpdatePayload, ServerPositionDto as Position,
   TradeReceiptDto as Receipt, WalletDto
@@ -66,13 +67,28 @@ export class Trading {
   private market: MarketState
   private now: () => number
   private push: (user: string, payload: PortfolioUpdatePayload) => void
+  private onFlow: (flow: Flow) => void
 
   constructor(db: D1Database, market: MarketState, now: () => number,
-    push: (user: string, payload: PortfolioUpdatePayload) => void) {
+    push: (user: string, payload: PortfolioUpdatePayload) => void, onFlow: (flow: Flow) => void) {
     this.db = db
     this.market = market
     this.now = now
     this.push = push
+    this.onFlow = onFlow
+  }
+
+  // The append-only ledger doubles as a durable queue. Only replay rows newer
+  // than the cursor stored with the DO market, in the original commit order.
+  async replay(cursor: string | null) {
+    const rows = await this.db.prepare(`SELECT user_id,meta_json FROM ledger_entries
+      WHERE rowid > COALESCE((SELECT rowid FROM ledger_entries WHERE id=?),0)
+      AND coin_id IS NOT NULL AND json_type(meta_json,'$.flow')='object' ORDER BY rowid`)
+      .bind(cursor).all<{ user_id: string; meta_json: string }>()
+    for (const row of rows.results) {
+      const { receipt, flow } = JSON.parse(row.meta_json)
+      this.onFlow({ user: row.user_id, receipt, ...flow })
+    }
   }
 
   async restore() {
@@ -119,11 +135,20 @@ export class Trading {
     return this.accounts.get(user)?.positions.get(coin)?.side
   }
 
-  pools(room: RoomState) {
+  traderCount(room: RoomState) {
+    let count = 0
+    for (const a of this.accounts.values()) {
+      if (a.positions.get(room.coinId)?.season === room.roundNum) count++
+    }
+    return count
+  }
+
+  pools(room: RoomState, pending?: Map<string, Exit>) {
     let { longPool, shortPool } = room
     for (const account of this.accounts.values()) {
       const p = account.positions.get(room.coinId)
-      if (!p || p.season !== room.roundNum || room.status !== 'active') continue
+      if (!p || pending?.has(p.id) || p.season !== room.roundNum || room.status !== 'active') continue
+      // Keep public pools in margin units.
       if (p.side === 'long') longPool += p.marginBeans
       else shortPool += p.marginBeans
     }
@@ -191,7 +216,10 @@ export class Trading {
       key = user + ':' + data.idempotencyKey
       const cached = await this.db.prepare('SELECT meta_json FROM ledger_entries WHERE idempotency_key=?')
         .bind(key).first<{ meta_json: string }>()
-      if (cached) return JSON.parse(cached.meta_json) as PortfolioUpdatePayload
+      if (cached) {
+        const { flow: _internal, ...result } = JSON.parse(cached.meta_json)
+        return result as PortfolioUpdatePayload
+      }
     }
 
     if (path === '/api/wallet/rescue') {
@@ -292,6 +320,7 @@ export class Trading {
           closed ? reason : null,p.openedAt,closed ? now : null,now))
     }
     const result: PortfolioUpdatePayload = { reason, wallet, positions: [...positions.values()] }
+    let flow: Pick<Flow, 'quantity' | 'feedId'> | undefined
     if (reason !== 'tpsl') {
       const receipt: Receipt = {
         id: crypto.randomUUID(), type: reason, coinId: p?.coinId ?? null, season: p?.season ?? null,
@@ -299,14 +328,19 @@ export class Trading {
         realizedPnl: pnl, amountDelta: delta, balanceAfter: wallet.cashBeans, createdAt: now
       }
       result.receipt = receipt
+      if (p && price && !reason.startsWith('delist_')) {
+        const basis = reason === 'open' || reason === 'add' ? price : p.entryPrice
+        flow = { quantity: margin * p.leverage / basis, feedId: crypto.randomUUID() }
+      }
       batch.push(this.db.prepare(`INSERT INTO ledger_entries
         (id,user_id,type,coin_id,season,amount_delta,balance_after,meta_json,idempotency_key,created_at)
         VALUES(?,?,?,?,?,?,?,?,?,?)`).bind(receipt.id,user,reason,receipt.coinId,receipt.season,delta,
-          wallet.cashBeans,JSON.stringify(key ? result : { receipt }),key,now))
+          wallet.cashBeans,JSON.stringify({ ...(key ? result : { receipt }), flow }),key,now))
     }
     await this.db.batch(batch)
     if (positions.size) this.accounts.set(user, { wallet, positions })
     else this.accounts.delete(user)
+    if (flow && result.receipt) this.onFlow({ user, receipt: result.receipt, ...flow })
     this.push(user, result)
     return result
   }

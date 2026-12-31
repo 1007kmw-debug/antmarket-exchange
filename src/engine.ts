@@ -21,7 +21,7 @@ import {
 import { COPY, type BotReactionKind, type GlobalEventTemplate } from './copy.ts'
 
 import { calcLeveragedPnl, calcLiquidationPrice, crossesLiquidation, isLeverage, type Leverage } from './leverage.ts'
-import { startWave, updateRatios, waveInterval, waveLogReturn, type MarketWave } from './marketEvents.ts'
+import { startWave as startBaseWave, updateRatios, waveInterval, waveLogReturn, type MarketWave } from './marketEvents.ts'
 
 export { LEVERAGE_OPTIONS, DEFAULT_LEVERAGE, calcLiquidationPrice, calcLeveragedPnl, previewPosition, type Leverage } from './leverage.ts'
 export type { MarketWave } from './marketEvents.ts'
@@ -1235,10 +1235,30 @@ function checkDanger(market: MarketState, room: RoomState, pos: Position, events
   }
 }
 
+export type MarketStepInput = {
+  extraDrift?: number
+  volMult?: number
+  logShock?: number
+  extraVolume?: number
+  combinedShortRatio?: number
+}
+
+// Give the wave selector a temporary view without changing the bot pools.
+function startWave(room: RoomState, coin: MarketState['activeCoins'][number], now: number,
+  random: () => number, shortRatioOverride?: number) {
+  if (shortRatioOverride === undefined) return startBaseWave(room, coin, now, random)
+  const view = { ...room, shortRatio: shortRatioOverride }
+  const wave = startBaseWave(view, coin, now, random)
+  room.activeWave = wave
+  room.nextWaveSec = view.nextWaveSec
+  return wave
+}
+
 export function stepMarket(
   market: MarketState,
   dtSec: number,
-  random: () => number = Math.random
+  random: () => number = Math.random,
+  dynamics?: MarketStepInput | ((room: RoomState) => MarketStepInput | undefined)
 ): SimEvent[] {
   const dt = Math.max(0, Math.min(0.1, dtSec))
   if (dt <= 0) return []
@@ -1305,18 +1325,22 @@ export function stepMarket(
         : null
     const eventDrift = evMatch ? evMatch.driftBias : 0
     const eventVolMult = evMatch ? evMatch.volMult : 1
+    const input = typeof dynamics === 'function' ? dynamics(room) : dynamics
     const drift = room.trend + room.shillBoost * 0.006 - room.sellPressure * 0.025 + eventDrift
     const noise = (random() * 2 - 1) * coin.volatility * eventVolMult * Math.sqrt(3 * dt)
     updateRatios(room)
     if (!room.activeWave && room.phaseElapsed >= room.nextWaveSec) {
-      const wave = startWave(room, coin, market.nowSec, random)
+      const wave = startWave(room, coin, market.nowSec, random, input?.combinedShortRatio)
       const up = wave.kind === 'shortSqueeze'
       pushFeed(market, room, { kind: 'squeeze', tone: up ? 'up' : 'down',
         text: up ? '⚡ 숏 스퀴즈 · 매수세 급증' : '⚡ 롱 투매 · 매도세 급증' })
       events.push({ kind: wave.kind, coinId: coin.id })
     }
     const impulse = waveLogReturn(room, market.nowSec, dt, random)
-    room.mult = Math.max(0.05, room.prevMult * Math.exp(drift * dt + noise + impulse))
+    const logReturn = input
+      ? (drift + (input.extraDrift ?? 0)) * dt + noise * (input.volMult ?? 1) + impulse + (input.logShock ?? 0)
+      : drift * dt + noise + impulse
+    room.mult = Math.max(0.05, room.prevMult * Math.exp(logReturn))
     room.peakMult = Math.max(room.peakMult, room.mult)
 
     // Sample chart history at smooth pace
@@ -1342,6 +1366,7 @@ export function stepMarket(
     // Simulated background turnover plus explicit fills in this tick.
     const price = coin.basePrice * room.mult
     let volume = (room.longPool + room.shortPool) * (0.005 + 0.02 * room.sellPressure) * dt / price
+    if (input?.extraVolume) volume += input.extraVolume
 
     // AI bots shill and bail with parachutes
     for (const bp of room.botPositions) {

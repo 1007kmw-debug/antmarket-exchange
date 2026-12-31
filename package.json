@@ -10,7 +10,8 @@
     "deploy": "npm run build && wrangler deploy",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test tests/engine.test.mjs tests/worker.test.mjs tests/marketHub.test.mjs tests/marketSync.test.mjs tests/trading.test.mjs tests/tradingAdapter.test.mjs"
+    "simulate:dynamics": "node tests/simulateDynamics.mjs 512",
+    "test": "node --test tests/engine.test.mjs tests/worker.test.mjs tests/marketHub.test.mjs tests/marketSync.test.mjs tests/trading.test.mjs tests/tradingAdapter.test.mjs tests/marketDynamics.test.mjs"
   },
   "dependencies": {
     "react": "^19.1.1",
