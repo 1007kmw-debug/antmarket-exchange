@@ -436,8 +436,9 @@
 
 .market-header {
   display: grid;
-  grid-template-columns: minmax(0, 1.82fr) 44px minmax(0, 0.80fr) minmax(0, 0.90fr);
-  padding: 5px 6px;
+  grid-template-columns: minmax(0, 1.88fr) 40px minmax(62px, 0.64fr) minmax(66px, 0.68fr);
+  gap: 3px;
+  padding: 5px 2px;
   font-size: 10.5px;
   font-weight: 700;
   color: var(--muted);
@@ -454,10 +455,10 @@
 .coin-row {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1.82fr) 44px minmax(0, 0.80fr) minmax(0, 0.90fr);
+  grid-template-columns: minmax(0, 1.88fr) 40px minmax(62px, 0.64fr) minmax(66px, 0.68fr);
   align-items: center;
-  gap: 4px;
-  padding: 10px 4px;
+  gap: 3px;
+  padding: 10px 2px;
   border: none;
   border-bottom: 1px solid var(--line-soft);
   background: transparent;
@@ -468,7 +469,7 @@
 
 .fav-star-btn {
   width: 18px;
-  height: 24px;
+  height: 28px;
   padding: 0;
   border: none;
   background: transparent;
@@ -710,17 +711,17 @@
 .coin-info {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 
 .coin-icon {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
   display: grid;
   place-items: center;
-  font-size: 14px;
+  font-size: 13px;
   flex-shrink: 0;
 }
 
@@ -748,12 +749,43 @@
 }
 
 .coin-sub {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   font-size: 10px;
   color: var(--muted);
-  margin-top: 1px;
-  white-space: nowrap;
+  margin-top: 2px;
+  min-width: 0;
+}
+
+.coin-sub-meta {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.coin-sub .theme-event-tag {
+  margin-left: 0;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px 1px 4px;
+  border-radius: 5px;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.25;
+  white-space: nowrap;
+  background: rgba(245, 184, 61, 0.16);
+  border: 1px solid rgba(245, 184, 61, 0.34);
+  color: #f6c453;
+}
+
+[data-theme='light'] .coin-sub .theme-event-tag {
+  background: rgba(199, 130, 0, 0.11);
+  border-color: rgba(199, 130, 0, 0.32);
+  color: #9a6200;
 }
 
 .hold-dot {
@@ -771,7 +803,7 @@
 
 .spark-wrap { display: flex; justify-content: flex-end; align-items: center; }
 .price-col { text-align: right; min-width: 0; }
-.price-krw { font-size: 12px; font-weight: 800; white-space: nowrap; }
+.price-krw { font-size: 11.5px; font-weight: 800; white-space: nowrap; }
 .price-krw.up { color: var(--up-text); }
 .price-krw.down { color: var(--down-text); }
 .price-krw.hot { color: var(--brand-gold); }
@@ -789,7 +821,7 @@
 .chg-pill {
   font-size: 10.5px;
   font-weight: 800;
-  padding: 2px 6px;
+  padding: 2px 5px;
   border-radius: 6px;
   white-space: nowrap;
 }

@@ -169,3 +169,34 @@ test('marketSummary and MarketTab contain zero banned or Toss-signature expressi
     }
   }
 })
+
+test('MarketTab coin-sub isolates theme badge from ellipsis truncation in both themes', () => {
+  const tsx = readFileSync(new URL('../src/views/MarketTab.tsx', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('../src/styles/market.css', import.meta.url), 'utf8')
+
+  assert.match(
+    tsx,
+    /<div className="coin-sub">\s*<span className="coin-sub-meta">[\s\S]*?<\/span>\s*\{isEventMatch && \(\s*<span className="theme-event-tag">[\s\S]*?<\/span>\s*\)\}\s*<\/div>/
+  )
+  assert.match(tsx, /width=\{40\} height=\{19\}/)
+
+  const headerMatch = css.match(/\.market-header\s*\{[^}]*grid-template-columns:\s*([^;]+);/)
+  const rowMatch = css.match(/\.coin-row\s*\{[^}]*grid-template-columns:\s*([^;]+);/)
+  assert.ok(headerMatch && rowMatch, 'expected grid-template-columns on header and coin-row')
+  assert.equal(headerMatch[1].trim(), rowMatch[1].trim())
+
+  const coinSubBlock = css.match(/\.coin-sub\s*\{[^}]*\}/)?.[0] ?? ''
+  assert.match(coinSubBlock, /display:\s*flex/)
+  assert.match(coinSubBlock, /min-width:\s*0/)
+
+  const metaBlock = css.match(/\.coin-sub-meta\s*\{[^}]*\}/)?.[0] ?? ''
+  assert.match(metaBlock, /min-width:\s*0/)
+  assert.match(metaBlock, /overflow:\s*hidden/)
+  assert.match(metaBlock, /text-overflow:\s*ellipsis/)
+  assert.match(metaBlock, /white-space:\s*nowrap/)
+
+  const badgeBlock = css.match(/\.coin-sub\s+\.theme-event-tag\s*\{[^}]*\}/)?.[0] ?? ''
+  assert.match(badgeBlock, /flex-shrink:\s*0/)
+  assert.match(badgeBlock, /white-space:\s*nowrap/)
+  assert.match(css, /\[data-theme='light'\]\s+\.coin-sub\s+\.theme-event-tag\s*\{[^}]*color:\s*#9a6200/)
+})

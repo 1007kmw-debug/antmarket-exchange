@@ -45,6 +45,14 @@ function ExpandChevronIcon() {
   )
 }
 
+function ThemeBoltIcon() {
+  return (
+    <svg width={8} height={9} viewBox="0 0 10 12" fill="currentColor" aria-hidden="true">
+      <path d="M5.8 0.5L1 6.7H4.7L4.2 11.5L9 5.3H5.3L5.8 0.5Z" />
+    </svg>
+  )
+}
+
 function MiniSparkline({ data, phase }: { data: number[]; phase: string }) {
   const pts = data.length >= 2 ? data : [1, 1]
   const min = Math.min(...pts, 0.9)
@@ -62,7 +70,7 @@ function MiniSparkline({ data, phase }: { data: number[]; phase: string }) {
   const last = pts[pts.length - 1]
   const color = phase === 'rugged' ? '#3182f6' : last >= 5 ? '#f5b83d' : last >= 1 ? '#f04452' : '#3182f6'
   return (
-    <svg width={44} height={20} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+    <svg width={40} height={19} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
       <path d={d} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
@@ -402,8 +410,15 @@ export function MarketTab({
                           )}
                         </div>
                         <div className="coin-sub">
-                          {coin.ticker} · {coin.riskLabel}
-                          {isEventMatch && <span className="theme-event-tag">⚡테마</span>}
+                          <span className="coin-sub-meta">
+                            {coin.ticker} · {coin.riskLabel}
+                          </span>
+                          {isEventMatch && (
+                            <span className="theme-event-tag">
+                              <ThemeBoltIcon />
+                              <span>테마</span>
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
