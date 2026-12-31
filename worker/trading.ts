@@ -4,16 +4,17 @@ import { calcLeveragedPnl, calcLiquidationPrice, crossesLiquidation, isLeverage 
 import { disallowedText } from './accounts.ts'
 import type { D1Database } from './index.ts'
 import type { Flow } from './marketDynamics.ts'
+import { claimReward, definition, listMissions, missionWrites } from './missions.ts'
 import type {
   LeaderboardResponse, PortfolioUpdatePayload, ServerPositionDto as Position,
-  TradeReceiptDto as Receipt, WalletDto
+  TradeReceiptDto as Receipt, WalletDto, MissionClaimResponse
 } from './contract.ts'
 
 const walletColumns = `w.cash_beans AS cashBeans, w.version, w.realized_pnl AS realizedPnl,
   w.win_count AS winCount, w.loss_count AS lossCount, w.rescue_count AS rescueCount,
   w.last_rescue_at AS lastRescueAt`
 type Account = { wallet: WalletDto; positions: Map<string, Position> }
-export type Exit = { user: string; id: string; coin: string; price: number; type: Receipt['type'] }
+export type Exit = { user: string; id: string; coin: string; price: number; type: Receipt['type']; at?: number }
 type Input = Record<string, unknown>
 export class OrderError extends Error {}
 
@@ -173,7 +174,7 @@ export class Trading {
     for (const exit of exits) {
       const a = this.accounts.get(exit.user)
       const p = a?.positions.get(exit.coin)
-      if (a && p && p.id === exit.id) await this.close(exit.user, a, p, exit.type, exit.price, null)
+      if (a && p && p.id === exit.id) await this.close(exit.user, a, p, exit.type, exit.price, null, exit.at)
     }
   }
 
@@ -199,10 +200,24 @@ export class Trading {
   }
 
   async request(user: string, path: string, data: Input) {
+    if (path === '/api/missions') return listMissions(this.db, user, this.now())
     const a = await this.account(user)
+    const claim = /^\/api\/missions\/([^/]+)\/claim$/.exec(path)
+    if (claim) {
+      const mission = definition(claim[1])
+      check(mission, '미션을 확인해 주세요.')
+      const result = await claimReward(this.db, user, mission.id, this.now())
+      check(result, '아직 달성하지 않은 미션입니다.')
+      const { cashBeans, version, ...payment } = result
+      a.wallet = { ...a.wallet, cashBeans, version }
+      if (!payment.alreadyClaimed) {
+        this.push(user, { reason: 'mission_reward', wallet: a.wallet, positions: [...a.positions.values()] })
+      }
+      return { ...payment, wallet: a.wallet } satisfies MissionClaimResponse
+    }
     if (path === '/api/portfolio') {
       const rows = await this.db.prepare(`SELECT meta_json FROM ledger_entries
-        WHERE user_id=? AND type!='seed' ORDER BY created_at DESC,rowid DESC LIMIT 30`)
+        WHERE user_id=? AND type NOT IN ('seed','mission_reward') ORDER BY created_at DESC,rowid DESC LIMIT 30`)
         .bind(user).all<{ meta_json: string }>()
       return { wallet: a.wallet, positions: [...a.positions.values()],
         recentTrades: rows.results.map(r => JSON.parse(r.meta_json).receipt) }
@@ -258,32 +273,34 @@ export class Trading {
       }
       if (next.slPrice != null && crossesLiquidation(side, next.slPrice, next.liqPrice)) next.slPrice = null
       setLimits(next, data, price)
-      return this.commit(user, a, next, p ? 'add' : 'open', price, marginBeans, -marginBeans, 0, key)
+      return this.commit(user, a, next, p ? 'add' : 'open', price, marginBeans, -marginBeans, 0, key,
+        { settingStop: data.slPrice != null })
     }
     check(p, '보유 포지션이 없습니다.')
     if (patch) {
       check('tpPrice' in data || 'slPrice' in data, 'Invalid limits')
       const next = { ...p }
       setLimits(next, data, price)
-      return this.commit(user, a, next, 'tpsl', null, 0, 0, 0, null)
+      return this.commit(user, a, next, 'tpsl', null, 0, 0, 0, null, { settingStop: data.slPrice != null })
     }
     check(path === '/api/orders/close' && (data.mode === 'half' || data.mode === 'all'), 'Invalid close mode')
     return this.close(user, a, p, data.mode === 'half' ? 'half_close' : 'close', price, key)
   }
 
-  private close(user: string, a: Account, p: Position, type: Receipt['type'], price: number, key: string | null) {
+  private close(user: string, a: Account, p: Position, type: Receipt['type'], price: number, key: string | null, at?: number) {
     const sold = type === 'half_close' ? Math.max(1, Math.floor(p.marginBeans / 2)) : p.marginBeans
     const pnl = type === 'liquidation' || type === 'delist_loss' ? -sold :
       calcLeveragedPnl(p.side, sold, p.entryPrice, price, p.leverage)
     const next = { ...p, realizedPnl: p.realizedPnl + pnl }
     const closed = sold === p.marginBeans
     if (!closed) next.marginBeans -= sold
-    return this.commit(user, a, next, type, price, sold, sold + pnl, pnl, key, closed)
+    return this.commit(user, a, next, type, price, sold, sold + pnl, pnl, key, { closed, at })
   }
 
-  private async commit(user: string, a: Account, p: Position | null, reason: PortfolioUpdatePayload['reason'],
-    price: number | null, margin: number, delta: number, pnl: number, key: string | null, closed = false) {
-    const now = this.now()
+  private async commit(user: string, a: Account, p: Position | null, reason: Receipt['type'] | 'tpsl',
+    price: number | null, margin: number, delta: number, pnl: number, key: string | null,
+    { closed = false, settingStop = false, at }: { closed?: boolean; settingStop?: boolean; at?: number } = {}) {
+    const now = at ?? this.now()
     const wallet = { ...a.wallet, version: a.wallet.version + 1, cashBeans: a.wallet.cashBeans + delta }
     check(Number.isSafeInteger(wallet.cashBeans) && wallet.cashBeans >= 0, 'Invalid balance')
     if (closed || reason === 'half_close') {
@@ -337,6 +354,7 @@ export class Trading {
         VALUES(?,?,?,?,?,?,?,?,?,?)`).bind(receipt.id,user,reason,receipt.coinId,receipt.season,delta,
           wallet.cashBeans,JSON.stringify({ ...(key ? result : { receipt }), flow }),key,now))
     }
+    if (p) batch.push(...missionWrites(this.db, user, now, p, reason, margin, pnl, closed, settingStop))
     await this.db.batch(batch)
     if (positions.size) this.accounts.set(user, { wallet, positions })
     else this.accounts.delete(user)

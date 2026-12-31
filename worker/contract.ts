@@ -1,4 +1,5 @@
 import type { CopyMode } from '../src/copy.ts'
+import type { MissionId } from '../src/missions.ts'
 
 export type Health = { ok: true; copyMode: CopyMode; serverTime: number }
 export type PublicUser = { publicId: string; nickname: string }
@@ -70,8 +71,33 @@ export type TradeReceiptDto = {
 export type PortfolioSnapshotPayload = { wallet: WalletDto; positions: ServerPositionDto[] }
 export type PortfolioResponse = PortfolioSnapshotPayload & { recentTrades: TradeReceiptDto[] }
 export type PortfolioUpdatePayload = PortfolioSnapshotPayload & {
-  reason: TradeReceiptDto['type'] | 'tpsl'
+  reason: TradeReceiptDto['type'] | 'tpsl' | 'mission_reward'
   receipt?: TradeReceiptDto
+}
+export type DailyMissionDto = {
+  id: MissionId
+  progress: number
+  target: number
+  rewardBeans: number
+  completed: boolean
+  claimed: boolean
+  claimedAt: number | null
+}
+export type MissionsResponse = {
+  dayKey: string
+  resetAt: number
+  missions: DailyMissionDto[]
+  completedCount: number
+  claimedCount: number
+  winStreak: number
+}
+export type MissionClaimResponse = {
+  dayKey: string
+  missionId: MissionId
+  rewardBeans: number
+  claimedAt: number
+  alreadyClaimed: boolean
+  wallet: WalletDto
 }
 export type LeaderboardResponse = {
   myRank: number | null

@@ -268,8 +268,9 @@ export default {
     }
 
     const route = request.method + ' ' + url.pathname
-    if (['GET /api/portfolio', 'GET /api/leaderboard', 'POST /api/orders/open',
+    if (['GET /api/missions', 'GET /api/portfolio', 'GET /api/leaderboard', 'POST /api/orders/open',
       'POST /api/orders/close', 'POST /api/wallet/rescue'].includes(route) ||
+      /^POST \/api\/missions\/[^/]+\/claim$/.test(route) ||
       /^PATCH \/api\/positions\/[\w-]+\/tpsl$/.test(route)) {
       try {
         const user = await authenticateRequest(request, env.DB)

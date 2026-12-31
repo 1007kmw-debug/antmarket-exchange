@@ -41,9 +41,10 @@ import {
 } from './contract.ts'
 import type { D1Database } from './index.ts'
 import { Trading, OrderError, type Exit } from './trading.ts'
+import { settleSurvivors, type Halt } from './missions.ts'
 import { MarketDynamics, type AlertItem, type DynamicsSnapshot } from './marketDynamics.ts'
 
-type Checkpoint = { market: MarketState; pending: Exit[]; seq: number; dynamics?: DynamicsSnapshot }
+type Checkpoint = { market: MarketState; pending: Exit[]; seq: number; dynamics?: DynamicsSnapshot; halts?: Halt[] }
 
 export const HUB_INSTANCE_NAME = 'market-v1'
 export const HUB_TICK_MS = 2000
@@ -538,6 +539,8 @@ export class MarketHub {
           await this.trading.replay(this.dynamics.snapshot.cursor)
           // Already committed exits have no matching open position ID.
           await this.trading.settle(saved.pending)
+          await settleSurvivors(this.env.DB, saved.halts ?? [])
+          if (saved.halts?.length) await this.checkpoint([])
         }
         this.loaded = true
       }
@@ -547,9 +550,9 @@ export class MarketHub {
     return run
   }
 
-  private checkpoint(pending: Exit[]) {
+  private checkpoint(pending: Exit[], halts: Halt[] = []) {
     return this.ctx.storage.put('trading-v1', {
-      market: this.market, pending, seq: this.seq, dynamics: this.dynamics.snapshot
+      market: this.market, pending, halts, seq: this.seq, dynamics: this.dynamics.snapshot
     })
   }
 
@@ -673,6 +676,7 @@ export class MarketHub {
     const pending = new Map<string, Exit>()
 
     const pendingEvents: PendingRoomEvent[] = []
+    const halts: Halt[] = []
     const serverTime = this.now()
     // Share one sample buffer per subscribed room, never across seasons.
     const paths = new Map<string, number[]>()
@@ -714,6 +718,7 @@ export class MarketHub {
 
         if (prev && prev.id === curCoin.id && prev.status === 'active' && curRoom.status === 'delisted') {
           const settlement = curRoom.settlement
+          halts.push({ coinId: curCoin.id, season: curRoom.roundNum, at: serverTime })
           pendingEvents.push({
             kind: 'delisted',
             payload: {
@@ -766,11 +771,12 @@ export class MarketHub {
       }
     }
 
-    if (this.trading.active && pending.size) {
+    if (pending.size || halts.length) {
       // Persist the first crossing in this tick before committing any D1 batches.
-      const exits = [...pending.values()]
-      await this.checkpoint(exits)
+      const exits = [...pending.values()].map(exit => ({ ...exit, at: serverTime }))
+      await this.checkpoint(exits, halts)
       await this.trading.settle(exits)
+      await settleSurvivors(this.env.DB, halts)
     }
 
     for (const ev of pendingEvents) {
@@ -810,7 +816,7 @@ export class MarketHub {
     }
 
     this.seq += 1
-    if (this.trading.active || persistEffects || pending.size) await this.checkpoint([])
+    if (this.trading.active || persistEffects || pending.size || halts.length) await this.checkpoint([])
     for (const ws of sockets) {
       const att = this.getAttachment(ws)
       const subId = att?.subscribedCoinId ?? null

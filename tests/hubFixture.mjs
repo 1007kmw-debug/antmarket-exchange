@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import worker from '../worker/index.ts'
 import { MarketHub } from '../worker/marketHub.ts'
-const migrations = ['0001_init', '0002_core_tables', '0003_trading_ledger'].map(name =>
+const migrations = ['0001_init', '0002_core_tables', '0003_trading_ledger', '0004_daily_missions'].map(name =>
   readFileSync(new URL(`../migrations/${name}.sql`, import.meta.url), 'utf8'))
 function makeMockSocket() {
   let attachment = null

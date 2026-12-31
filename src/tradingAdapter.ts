@@ -264,6 +264,8 @@ export function formatPortfolioFeedback(
   const isBig = pnl >= 500_000 || pct >= 120
 
   switch (payload.reason) {
+    case 'mission_reward':
+      return { toast: '미션 보상이 지급되었습니다.', audio: 'none', haptic: 'none' }
     case 'open':
       return {
         toast: `${coinName} ${sideLabel} ${levLabel}진입 완료 (${formatBean(r?.marginBeans ?? 0)})`,
