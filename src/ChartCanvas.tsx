@@ -39,7 +39,7 @@ const DARK_PALETTE = {
   hGrid: 'rgba(140, 152, 173, 0.13)',
   axisLine: '#293242',
   axisLabel: '#8c98ad',
-  unitLabel: '#8c98ad',
+
   ohlcLabel: '#8c98ad',
   ohlcUp: '#ff6b77',
   ohlcDown: '#60a5fa',
@@ -85,7 +85,7 @@ const LIGHT_PALETTE = {
   hGrid: '#e2e7ee',
   axisLine: '#e2e7ee',
   axisLabel: '#667285',
-  unitLabel: '#667285',
+
   ohlcLabel: '#667285',
   ohlcUp: '#e11d48',
   ohlcDown: '#2563eb',
@@ -352,6 +352,10 @@ export function ChartCanvas({
     let width = 360
     let height = 216
     let frame = 0
+    let padR = 0
+    // Fixed-width digits keep the right-aligned quotes stable during playback.
+    const axisFont = '600 10px ui-monospace, Consolas, monospace'
+    const tagFont = '800 10px ui-monospace, Consolas, monospace'
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect()
@@ -388,13 +392,10 @@ export function ChartCanvas({
       ctx.fillRect(0, 0, width, height)
 
       const padL = 10
-      const padR = 74
       const padT = 24
       const padB = 22
-      const plotW = Math.max(40, width - padL - padR)
       const plotH = Math.max(40, height - padT - padB)
       const volH = 20
-      const axisX = padL + plotW
 
       const display = playback?.sample(r, performance.now())
       const currentPrice = display?.price ?? getRoomLivePrice(r, c.basePrice)
@@ -428,9 +429,6 @@ export function ChartCanvas({
       vState.total = aggregated.length
       vState.visibleCount = vp.visibleCount
       vState.offsetFromEnd = vp.offsetFromEnd
-      const slotW = plotW / (vp.visibleCount + 2)
-      vState.slotW = slotW
-      const bodyW = Math.max(2, Math.min(14, Math.floor(slotW * 0.68)))
       syncUi(vp.offsetFromEnd, vp.visibleCount)
 
       const visible = aggregated.slice(vp.startIdx, vp.endIdx)
@@ -496,7 +494,7 @@ export function ChartCanvas({
           id: 'live',
           idealY: yOf(currentPrice) - tagH / 2,
           y: 0,
-          label: formatPriceBean(currentPrice),
+          label: formatPriceValue(currentPrice),
           bg: liveColor,
           fg: '#ffffff'
         })
@@ -506,7 +504,7 @@ export function ChartCanvas({
           id: 'avg',
           idealY: yOf(pos.avgEntryPrice) - tagH / 2,
           y: 0,
-          label: formatPriceBean(pos.avgEntryPrice),
+          label: formatPriceValue(pos.avgEntryPrice),
           bg: pal.avgLine,
           fg: pal.avgTagFg
         })
@@ -516,7 +514,7 @@ export function ChartCanvas({
           id: 'tp',
           idealY: yOf(tpPrice) - tagH / 2,
           y: 0,
-          label: formatPriceBean(tpPrice),
+          label: formatPriceValue(tpPrice),
           bg: pal.tpLine,
           fg: pal.tpTagFg
         })
@@ -526,7 +524,7 @@ export function ChartCanvas({
           id: 'sl',
           idealY: yOf(slPrice) - tagH / 2,
           y: 0,
-          label: formatPriceBean(slPrice),
+          label: formatPriceValue(slPrice),
           bg: pal.slLine,
           fg: pal.slTagFg
         })
@@ -536,12 +534,39 @@ export function ChartCanvas({
           id: 'liq',
           idealY: yOf(liqPrice) - tagH / 2,
           y: 0,
-          label: formatPriceBean(liqPrice),
+          label: formatPriceValue(liqPrice),
           bg: pos.inDanger ? pal.liqDangerLine : pal.liqLine,
           fg: pos.inDanger ? '#ffffff' : pal.liqTagFg
         })
       }
       resolveTagPositions(axisTags, padT, padT + plotH, tagH)
+
+      const ticks = Array.from({ length: 5 }, (_, i) => {
+        const price = minPrice + (priceSpan * i) / 4
+        const yy = Math.round(yOf(price)) + 0.5
+        const hidden = axisTags.some(t => Math.abs(yy - (t.y + tagH / 2)) < 14)
+        return { yy, label: hidden ? '' : formatPriceValue(price) }
+      })
+      ctx.font = axisFont
+      let widest = 0
+      for (const tick of ticks) {
+        if (tick.label) widest = Math.max(widest, ctx.measureText(tick.label).width)
+      }
+      ctx.font = tagFont
+      for (const tag of axisTags) widest = Math.max(widest, ctx.measureText(tag.label).width)
+      const needed = Math.max(44, Math.min(62, Math.ceil(widest) + 12))
+      // Avoid shifting the plot as a tick briefly disappears behind a badge.
+      if (needed > padR || needed < padR - 6) {
+        padR = needed
+        canvas.parentElement?.style.setProperty('--axis-width', padR + 'px')
+      }
+      const plotW = Math.max(40, width - padL - padR)
+      const axisX = padL + plotW
+      const labelX = axisX + padR - 6
+      const labelWidth = padR - 12
+      const slotW = plotW / (vp.visibleCount + 2)
+      vState.slotW = slotW
+      const bodyW = Math.max(2, Math.min(14, Math.floor(slotW * 0.68)))
 
       // Subtle vertical grid dividers
       ctx.strokeStyle = pal.vGrid
@@ -555,30 +580,20 @@ export function ChartCanvas({
         ctx.stroke()
       }
 
-      // Right-axis unit header
-      ctx.font = '700 9.5px -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif'
-      ctx.fillStyle = pal.unitLabel
-      ctx.textAlign = 'left'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(`(${CURRENCY_UNIT})`, axisX + 6, 12)
-
       // Horizontal grid lines + non-overlapping right-axis tick labels
-      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif'
-      ctx.textAlign = 'left'
+      ctx.font = axisFont
+      ctx.textAlign = 'right'
       ctx.textBaseline = 'middle'
-      for (let i = 0; i <= 4; i++) {
-        const price = minPrice + (priceSpan * i) / 4
-        const yy = Math.round(yOf(price)) + 0.5
+      for (const { yy, label } of ticks) {
         ctx.strokeStyle = pal.hGrid
         ctx.beginPath()
         ctx.moveTo(padL, yy)
         ctx.lineTo(axisX, yy)
         ctx.stroke()
 
-        const hitsAnyTag = axisTags.some(t => Math.abs(yy - (t.y + tagH / 2)) < 14)
-        if (!hitsAnyTag) {
+        if (label) {
           ctx.fillStyle = pal.axisLabel
-          ctx.fillText(formatPriceValue(price), axisX + 6, yy)
+          ctx.fillText(label, labelX, yy, labelWidth)
         }
       }
 
@@ -785,10 +800,10 @@ export function ChartCanvas({
         ctx.fillStyle = tag.bg
         ctx.fill()
         ctx.fillStyle = tag.fg
-        ctx.font = '800 9.5px -apple-system, BlinkMacSystemFont, sans-serif'
-        ctx.textAlign = 'left'
+        ctx.font = tagFont
+        ctx.textAlign = 'right'
         ctx.textBaseline = 'middle'
-        ctx.fillText(tag.label, axisX + 5, tag.y + tagH / 2 + 0.5)
+        ctx.fillText(tag.label, labelX, tag.y + tagH / 2 + 0.5, labelWidth)
       }
 
       // Out-of-range badges (top-right / bottom-left)
@@ -803,22 +818,22 @@ export function ChartCanvas({
       if (liqPrice !== null && Number.isFinite(liqPrice) && !liqInRange && pos) {
         const liqDistPct = currentPrice > 0 ? ((liqPrice - currentPrice) / currentPrice) * 100 : 0
         const liqStroke = pos.inDanger ? pal.liqDangerLine : pal.liqLine
-        const liqLabel = `청산 ${pos.leverage}배 ${formatPriceBean(liqPrice)} (${formatSignedPercent(liqDistPct, 1)})`
+        const liqLabel = `청산 ${pos.leverage}배 ${formatPriceValue(liqPrice)} (${formatSignedPercent(liqDistPct, 1)})`
         pushOut(liqPrice, liqLabel, pal.liqPillBg, liqStroke, pal.liqPillFg)
       }
       if (tpPrice !== null && Number.isFinite(tpPrice) && !tpInRange) {
-        pushOut(tpPrice, `익절 ${formatPriceBean(tpPrice)}`, pal.tpPillBg, pal.tpLine, pal.tpPillFg)
+        pushOut(tpPrice, `익절 ${formatPriceValue(tpPrice)}`, pal.tpPillBg, pal.tpLine, pal.tpPillFg)
       }
       if (slPrice !== null && Number.isFinite(slPrice) && !slInRange) {
-        pushOut(slPrice, `손절 ${formatPriceBean(slPrice)}`, pal.slPillBg, pal.slLine, pal.slPillFg)
+        pushOut(slPrice, `손절 ${formatPriceValue(slPrice)}`, pal.slPillBg, pal.slLine, pal.slPillFg)
       }
       if (pos && !avgInRange) {
-        pushOut(pos.avgEntryPrice, `평단 ${formatPriceBean(pos.avgEntryPrice)}`, pal.avgPillBg, pal.avgLine, pal.avgPillFg)
+        pushOut(pos.avgEntryPrice, `평단 ${formatPriceValue(pos.avgEntryPrice)}`, pal.avgPillBg, pal.avgLine, pal.avgPillFg)
       }
       if (r.phase !== 'countdown' && !liveInRange) {
         pushOut(
           currentPrice,
-          `현재 ${formatPriceBean(currentPrice)}`,
+          `현재 ${formatPriceValue(currentPrice)}`,
           liveBull ? pal.liveOutUpBg : pal.liveOutDownBg,
           liveColor,
           liveBull ? pal.liveOutUpFg : pal.liveOutDownFg

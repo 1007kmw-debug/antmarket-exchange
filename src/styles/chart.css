@@ -100,7 +100,7 @@
 
 .chart-controls {
   position: absolute;
-  right: 80px;
+  right: calc(var(--axis-width, 44px) + 6px);
   bottom: 26px;
   z-index: 6;
   display: flex;
@@ -374,7 +374,7 @@
   position: absolute;
   top: 24px;
   left: 10px;
-  right: 74px;
+  right: var(--axis-width, 44px);
   bottom: 22px;
   display: flex;
   flex-direction: column;
