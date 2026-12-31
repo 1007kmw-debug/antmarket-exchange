@@ -6,13 +6,17 @@ import {
   type SubmitTraderRequest,
   type SubmitTraderResponse,
   type TraderEntry
-} from './leaderboard'
+} from './leaderboard.ts'
 
-import { COPY } from './copy'
+import { COPY } from './copy.ts'
+import type { MissionId } from './missions.ts'
+export type { MissionId } from './missions.ts'
 import type {
+  MissionsResponse, MissionClaimResponse,
   LeaderboardResponse, PortfolioResponse, PortfolioUpdatePayload, OpenOrderRequest, CloseOrderRequest, TpSlPatch
 } from '../worker/contract'
 export type {
+  DailyMissionDto, MissionsResponse, MissionClaimResponse,
   WalletDto, ServerPositionDto, TradeReceiptDto, PortfolioResponse, LeaderboardResponse,
   PortfolioSnapshotPayload, PortfolioUpdatePayload, OpenOrderRequest, CloseOrderRequest, TpSlPatch
 } from '../worker/contract'
@@ -51,9 +55,9 @@ import type {
   WsErrorCode,
   WsErrorPayload
 } from '../worker/contract'
-import { WS_PROTOCOL_VERSION } from '../worker/contract'
+import { WS_PROTOCOL_VERSION } from '../worker/contract.ts'
 
-export { REPORT_REASONS, WS_PROTOCOL_VERSION } from '../worker/contract'
+export { REPORT_REASONS, WS_PROTOCOL_VERSION } from '../worker/contract.ts'
 export type {
   Account,
   ChatMessageDto,
@@ -212,13 +216,17 @@ async function requestApi<T>(path: string, method = 'GET', data?: object): Promi
   })
   const result = await response.json().catch(() => null)
   if (!response.ok || !result || typeof result !== 'object') {
-    throw new ApiError(response.status, result?.error ?? 'Invalid API response')
+    const message = typeof result?.error === 'string' ? result.error.trim() : ''
+    throw new ApiError(response.status, message || 'Invalid API response')
   }
   return result as T
 }
 
 export const fetchHealth = () => requestApi<Health>('/health')
 export const fetchPortfolio = () => requestApi<PortfolioResponse>('/portfolio')
+export const fetchMissions = () => requestApi<MissionsResponse>('/missions')
+export const claimServerMission = (missionId: MissionId) =>
+  requestApi<MissionClaimResponse>('/missions/' + encodeURIComponent(missionId) + '/claim', 'POST')
 export const openOrder = (data: OpenOrderRequest) =>
   requestApi<PortfolioUpdatePayload>('/orders/open', 'POST', data)
 export const closeOrder = (data: CloseOrderRequest) =>

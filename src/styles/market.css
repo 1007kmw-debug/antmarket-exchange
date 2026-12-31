@@ -602,6 +602,22 @@
   color: var(--brand-gold-fg);
 }
 
+[data-theme='light'] .mission-strip-btn,
+[data-theme='light'] .mission-sheet {
+  --brand-gold: #946000;
+  --muted: #535f72;
+}
+
+.mission-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 12px;
+  word-break: keep-all;
+}
+
 .mission-list {
   display: flex;
   flex-direction: column;
@@ -622,8 +638,8 @@
   background: var(--brand-gold-soft);
 }
 
-.mission-card.claimed {
-  opacity: 0.65;
+.mission-card.claimed .mission-reward {
+  color: var(--text-2);
 }
 
 .mission-card-top {
@@ -641,8 +657,9 @@
 
 .mission-card-top p {
   margin: 2px 0 0;
-  font-size: 10.5px;
-  color: var(--muted);
+  font-size: 11px;
+  color: var(--text-2);
+  word-break: keep-all;
 }
 
 .mission-reward {
@@ -699,7 +716,7 @@
   white-space: nowrap;
 }
 
-.mission-claim-btn.ready {
+.mission-claim-btn.ready:enabled {
   border-color: var(--brand-gold);
   background: var(--brand-gold);
   color: var(--brand-gold-fg);

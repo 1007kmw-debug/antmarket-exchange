@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { COIN_BY_ID } from './coins'
 import { COPY, DEFAULT_COPY_MODE } from './copy'
 import {
@@ -40,12 +40,14 @@ import type { MarketBalanceInput } from './marketSummary'
 import {
   ApiError,
   blockUser,
+  claimServerMission,
   closeOrder,
   connectMarketSocket,
   createGuestSession,
   fetchBlocks,
   fetchLeaderboard,
   fetchMe,
+  fetchMissions,
   fetchPortfolio,
   fetchRoomChat,
   openOrder,
@@ -58,6 +60,7 @@ import {
   type ChatMessageDto,
   type LeaderboardResponse,
   type MarketSocketClient,
+  type MissionsResponse,
   type PortfolioUpdatePayload,
   type PublicUser,
   type ReportReason,
@@ -109,6 +112,10 @@ import {
   type MissionId,
   type MissionUpdateResult
 } from './missions'
+import {
+  applyMissionClaim, mergeMissionList, missionClaimToast, missionErrorMessage,
+  missionsExpired, missionView, missionUpdateEffect
+} from './missionSync'
 import {
   AlertTriangleIcon,
   AntLogoIcon,
@@ -274,7 +281,6 @@ export function App() {
     []
   )
   const initialFavs = useMemo(() => loadFavorites(), [])
-  const initialMissions = useMemo(() => loadMissionState(), [])
 
   const marketRef = useLazyRef(() => createMarket(initialNick))
   const audioRef = useLazyRef(() => new MarketAudio())
@@ -298,12 +304,17 @@ export function App() {
   const headerSubRef = useRef<HTMLDivElement>(null)
   const closeBtnPnlRef = useRef<HTMLSpanElement>(null)
   const lastHeroPriceRef = useRef<{ coinId: string; formatted: string; price: number } | null>(null)
-  const missionStateRef = useRef<DailyMissionState>(initialMissions)
+  const missionStateRef = useRef<DailyMissionState | null>(null)
   const [, setTick] = useState(0)
 
   const [theme, setTheme] = useState<ChartTheme>(initialTheme)
   const [favorites, setFavorites] = useState<string[]>(initialFavs)
-  const [missionState, setMissionState] = useState<DailyMissionState>(initialMissions)
+  const [offlineMissions, setOfflineMissions] = useState<DailyMissionState | null>(null)
+  const [serverMissions, setServerMissions] = useState<MissionsResponse | null>(null)
+  const [missionError, setMissionError] = useState<string | null>(null)
+  const [claimingMissionId, setClaimingMissionId] = useState<MissionId | null>(null)
+  const claimingMissionRef = useRef<MissionId | null>(null)
+  const missionRequest = useRef({ pending: false, queued: false })
   const [tab, setTab] = useState<MainTab>('market')
   const [marketSubTab, setMarketSubTab] = useState<MarketSubTab>('active')
   const [roomTab, setRoomTab] = useState<RoomTab>('chart')
@@ -388,7 +399,7 @@ export function App() {
     applyServerPortfolio: (
       wallet: WalletDto,
       positions: ServerPositionDto[],
-      opts?: { force?: boolean; receipt?: TradeReceiptDto; recentTrades?: TradeReceiptDto[] }
+      opts?: { receipt?: TradeReceiptDto; recentTrades?: TradeReceiptDto[] }
     ) => boolean
     handleServerFeedback: (payload: PortfolioUpdatePayload, immediate?: boolean) => void
     refreshServerLeaderboard: () => void
@@ -401,11 +412,58 @@ export function App() {
     refreshServerLeaderboard: () => {}
   })
 
+  const refreshMissions = useCallback(async (changed = false) => {
+    if (!hasConnectedServerRef.current) return
+    const request = missionRequest.current
+    if (request.pending) {
+      // Coalesce new events during a GET into one trailing read.
+      if (changed) request.queued = true
+      return
+    }
+    request.pending = true
+    do {
+      request.queued = false
+      try {
+        const data = await fetchMissions()
+        setServerMissions(prev => mergeMissionList(prev, data))
+        setMissionError(null)
+      } catch (err) {
+        setMissionError(err instanceof ApiError ? missionErrorMessage(err.status, err.message) : missionErrorMessage())
+      }
+    } while (request.queued)
+    request.pending = false
+  }, [])
+
+  const resetAt = serverMissions?.resetAt
+  useEffect(() => {
+    if (resetAt == null) return
+    let timer: number
+    const checkDay = () => {
+      window.clearTimeout(timer)
+      const now = Date.now() + serverOffsetMsRef.current
+      if (missionsExpired(resetAt, now)) void refreshMissions(true)
+      else timer = window.setTimeout(checkDay, resetAt - now)
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') checkDay()
+    }
+    checkDay()
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [resetAt, refreshMissions])
+
   const syncMissionDay = (): DailyMissionState => {
+    if (!missionStateRef.current) {
+      missionStateRef.current = loadMissionState()
+      setOfflineMissions(missionStateRef.current)
+    }
     const normalized = normalizeDailyMissionState(missionStateRef.current, kstTodayKey())
     if (normalized.dayKey !== missionStateRef.current.dayKey) {
       missionStateRef.current = normalized
-      setMissionState(normalized)
+      setOfflineMissions(normalized)
       saveStorage(MISSIONS_KEY, JSON.stringify(normalized))
     }
     return missionStateRef.current
@@ -414,7 +472,7 @@ export function App() {
   const applyMissionResult = (res: MissionUpdateResult) => {
     if (res.state !== missionStateRef.current) {
       missionStateRef.current = res.state
-      setMissionState(res.state)
+      setOfflineMissions(res.state)
       saveStorage(MISSIONS_KEY, JSON.stringify(res.state))
     }
     if (res.newlyCompleted) {
@@ -472,6 +530,7 @@ export function App() {
   }, [theme])
 
   const syncMissionsFromTradeLog = () => {
+    if (hasConnectedServerRef.current) return
     const logs = marketRef.current.player.tradeLog
     if (logs.length === 0) return
     const unseen = [...logs].reverse().filter(lg => !seenTradeLogIdsRef.current.has(lg.id))
@@ -582,9 +641,9 @@ export function App() {
   const applyServerPortfolio = (
     wallet: WalletDto,
     positions: ServerPositionDto[],
-    opts?: { force?: boolean; receipt?: TradeReceiptDto; recentTrades?: TradeReceiptDto[] }
+    opts?: { receipt?: TradeReceiptDto; recentTrades?: TradeReceiptDto[] }
   ): boolean => {
-    if (!shouldApplyPortfolioVersion(walletVersionRef.current, wallet.version, opts?.force)) {
+    if (!shouldApplyPortfolioVersion(walletVersionRef.current, wallet.version)) {
       return false
     }
     walletVersionRef.current = wallet.version
@@ -660,6 +719,10 @@ export function App() {
   const handleServerFeedback = (payload: PortfolioUpdatePayload, immediate = false) => {
     const key = dedupKeyForUpdate(payload)
     if (!receiptDeduperRef.current.markIfNew(key)) return
+    const effect = missionUpdateEffect(payload)
+    if (effect.refresh) void refreshMissions(true)
+    // Only the claim HTTP response knows whether this tab received a new payment.
+    if (effect.silent) return
     const fb = formatPortfolioFeedback(payload, id => COIN_BY_ID[id]?.name ?? id)
     const audio = audioRef.current
     if (fb.audio === 'order') audio.order('long')
@@ -808,7 +871,7 @@ export function App() {
 
       if (n.kind === 'rug') {
         const archived = m.graveyard.find(g => g.coinId === n.coinId && Math.abs(g.delistedAt - n.at) < 0.05)
-        if (archived?.receipt) {
+        if (!hasConnectedServerRef.current && archived?.receipt) {
           const delistKey = `${archived.coinId}-${archived.season}`
           if (!seenDelistKeysRef.current.has(delistKey)) {
             seenDelistKeysRef.current.add(delistKey)
@@ -920,7 +983,6 @@ export function App() {
           .then(res => {
             if (cancelled) return
             handlersRef.current.applyServerPortfolio(res.wallet, res.positions, {
-              force: true,
               recentTrades: res.recentTrades
             })
             setTick(v => (v + 1) % 1_000_000)
@@ -945,6 +1007,7 @@ export function App() {
           const cur = selectedCoinRef.current
           if (cur) client.subscribe(cur)
           fetchPortfolioOnceForEpoch()
+          void refreshMissions(true)
           handlersRef.current.refreshServerLeaderboard()
         },
         onClose: () => {
@@ -961,6 +1024,7 @@ export function App() {
             connStateRef.current = 'offline'
             setConnState('offline')
             setWsMode('local')
+            syncMissionDay()
           }
         },
         onMessage: msg => {
@@ -978,7 +1042,7 @@ export function App() {
                 connStateRef.current = 'live'
                 setConnState('live')
                 setWsMode('live')
-                handlersRef.current.applyServerPortfolio(payload.wallet, payload.positions, { force: true })
+                handlersRef.current.applyServerPortfolio(payload.wallet, payload.positions)
                 fetchPortfolioOnceForEpoch()
                 setTick(v => (v + 1) % 1_000_000)
               },
@@ -988,9 +1052,7 @@ export function App() {
                   payload.positions,
                   { receipt: payload.receipt }
                 )
-                if (applied) handlersRef.current.handleServerFeedback(payload, false)
-                else if (payload.receipt) {
-                  // Even if version matched/cached, still attempt deduped feedback once.
+                if (applied || payload.receipt || payload.reason === 'mission_reward') {
                   handlersRef.current.handleServerFeedback(payload, false)
                 }
                 setTick(v => (v + 1) % 1_000_000)
@@ -1028,6 +1090,9 @@ export function App() {
             setTick(v => (v + 1) % 1_000_000)
           } else if (msg.type === 'market.tick') {
             const selected = selectedCoinRef.current
+            if (msg.payload.coins.some(c => c.status === 'delisted' && m.rooms[c.id]?.status === 'active')) {
+              void refreshMissions(true)
+            }
             playback.begin(selected ? m.rooms[selected] : undefined, msg.payload, performance.now())
             const events = applyMarketTick(m, msg.payload, msg.serverTime, {
               serverAuthoritative: hasConnectedServerRef.current
@@ -1055,6 +1120,7 @@ export function App() {
             }
             setTick(v => (v + 1) % 1_000_000)
           } else if (msg.type === 'room.delisted') {
+            if (m.rooms[msg.payload.coinId]?.status !== 'delisted') void refreshMissions(true)
             if (selectedCoinRef.current === msg.payload.coinId) playback.reset()
             const events = applyRoomDelisted(m, msg.payload, msg.serverTime, {
               serverAuthoritative: hasConnectedServerRef.current
@@ -1109,7 +1175,9 @@ export function App() {
       socketRef.current = client
     }
 
-    void bootstrap()
+    void bootstrap().then(() => {
+      if (!cancelled && !socketRef.current && !hasConnectedServerRef.current) syncMissionDay()
+    })
 
     return () => {
       cancelled = true
@@ -1362,6 +1430,10 @@ export function App() {
 
   const m = marketRef.current
   const isServerMode = connState !== 'offline'
+  const missionState = useMemo(
+    () => missionView(isServerMode, serverMissions, offlineMissions),
+    [isServerMode, serverMissions, offlineMissions]
+  )
   const orderDisabledReason = connState === 'reconnecting' ? '연결 복구 중...' : null
   const activeDisplayMark = (coinId: string): number => {
     const coin = COIN_BY_ID[coinId]
@@ -1536,7 +1608,6 @@ export function App() {
           idempotencyRef.current.clear(actionKey)
           handlersRef.current.applyServerPortfolio(res.wallet, res.positions, { receipt: res.receipt })
           handlersRef.current.handleServerFeedback(res, true)
-          applyMissionResult(recordScaleIn(syncMissionDay()))
           setTick(v => v + 1)
         })
         .catch(err => {
@@ -1605,9 +1676,6 @@ export function App() {
           idempotencyRef.current.clear(actionKey)
           handlersRef.current.applyServerPortfolio(res.wallet, res.positions, { receipt: res.receipt })
           handlersRef.current.handleServerFeedback(res, true)
-          if (res.receipt) {
-            applyMissionResult(recordExitOutcome(syncMissionDay(), res.receipt.realizedPnl))
-          }
           if (mode === 'all') setManageSheetOpen(false)
           setTick(v => v + 1)
         })
@@ -1675,7 +1743,6 @@ export function App() {
         })
         handlersRef.current.applyServerPortfolio(res.wallet, res.positions, { receipt: res.receipt })
         handlersRef.current.handleServerFeedback(res, true)
-        if (slParsed !== null) applyMissionResult(recordSlSet(syncMissionDay()))
         setOrderSheetOpen(false)
         setTick(v => v + 1)
         return true
@@ -1710,17 +1777,37 @@ export function App() {
     return true
   }
 
-  const handleClaimMission = (id: MissionId) => {
+  const handleClaimMission = async (id: MissionId) => {
+    if (hasConnectedServerRef.current) {
+      const mission = serverMissions?.missions.find(m => m.id === id)
+      if (!mission?.completed || mission.claimed || claimingMissionRef.current) return
+      if (missionsExpired(resetAt, Date.now() + serverOffsetMsRef.current)) {
+        void refreshMissions()
+        return
+      }
+      claimingMissionRef.current = id
+      setClaimingMissionId(id)
+      try {
+        const res = await claimServerMission(id)
+        handlersRef.current.applyServerPortfolio(res.wallet, serverPositionsRef.current)
+        setServerMissions(prev => applyMissionClaim(prev, res))
+        if (res.dayKey !== serverMissions?.dayKey) void refreshMissions(true)
+        const toast = missionClaimToast(res)
+        if (toast) showToast(toast)
+      } catch (err) {
+        showToast(err instanceof ApiError ? missionErrorMessage(err.status, err.message) : missionErrorMessage())
+        if (err instanceof ApiError && err.status === 400) void refreshMissions(true)
+      } finally {
+        claimingMissionRef.current = null
+        setClaimingMissionId(null)
+      }
+      return
+    }
     const res = claimMissionReward(syncMissionDay(), id)
     if (!res.ok) return
     missionStateRef.current = res.state
-    setMissionState(res.state)
+    setOfflineMissions(res.state)
     saveStorage(MISSIONS_KEY, JSON.stringify(res.state))
-    if (hasConnectedServerRef.current) {
-      showToast('실시간 모드에서는 미션 달성 기록만 저장됩니다.')
-      setTick(v => v + 1)
-      return
-    }
     m.player.cash += res.reward
     audioRef.current.unlock()
     audioRef.current.profit(true)
@@ -2584,7 +2671,11 @@ export function App() {
               setMarketSubTab={setMarketSubTab}
               sort={sort}
               setSort={setSort}
-              onMissions={() => setMissionSheetOpen(true)}
+              onMissions={() => {
+                if (hasConnectedServerRef.current) void refreshMissions()
+                else if (missionStateRef.current) syncMissionDay()
+                setMissionSheetOpen(true)
+              }}
               onOpenPortfolio={() => setTab('portfolio')}
             />
           )}
@@ -2759,6 +2850,9 @@ export function App() {
       {missionSheetOpen && (
         <MissionSheet
           missionState={missionState}
+          claimingMissionId={claimingMissionId}
+          error={missionError}
+          onRetry={() => void refreshMissions()}
           handleClaimMission={handleClaimMission}
           onClose={() => setMissionSheetOpen(false)}
         />

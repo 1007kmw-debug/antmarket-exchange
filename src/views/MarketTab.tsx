@@ -9,7 +9,8 @@ import {
 } from '../engine'
 import { CURRENCY_UNIT, formatBean, formatPriceBean, formatSignedPercent } from '../currency'
 import { formatChartTime, getRoomLivePrice } from '../chartUtils'
-import { DAILY_MISSIONS, countClaimableMissions, type DailyMissionState } from '../missions'
+import { DAILY_MISSIONS } from '../missions'
+import type { MissionView } from '../missionSync'
 import {
   computeBalanceSummary,
   formatConciseNoticeText,
@@ -81,7 +82,7 @@ type Props = {
   equity: number
   balance: MarketBalanceInput
   favorites: string[]
-  missionState: DailyMissionState
+  missionState: MissionView | null
   toggleFavorite: (coinId: string) => void
   openRoom: (coinId: string) => void
   marketSubTab: MarketSubTab
@@ -253,10 +254,8 @@ export function MarketTab({
       </div>
 
       {(() => {
-        const claimable = countClaimableMissions(missionState)
-        const completedCount = DAILY_MISSIONS.filter(
-          def => missionState.progress[def.id] >= def.target
-        ).length
+        const claimable = missionState?.claimableCount ?? 0
+        const completedCount = missionState?.completedCount ?? '–'
         return (
           <button
             type="button"
