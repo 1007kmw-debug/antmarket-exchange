@@ -40,6 +40,9 @@ import {
   type WsErrorCode
 } from './contract.ts'
 import type { D1Database } from './index.ts'
+import { Trading, OrderError, type Exit } from './trading.ts'
+
+type Checkpoint = { market: MarketState; pending: Exit[]; seq: number }
 
 export const HUB_INSTANCE_NAME = 'market-v1'
 export const HUB_TICK_MS = 2000
@@ -65,6 +68,8 @@ export interface ServerWebSocket {
 }
 
 export interface DurableObjectStorage {
+  get(key: string): Promise<Checkpoint | undefined>
+  put(key: string, value: Checkpoint): Promise<void>
   getAlarm(): Promise<number | null>
   setAlarm(scheduledTime: number | Date): Promise<void>
   deleteAlarm(): Promise<void>
@@ -278,7 +283,8 @@ export function serializeUpcoming(
 export function serializeCoinSummary(
   market: MarketState,
   coinId: string,
-  serverTimeMs: number
+  serverTimeMs: number,
+  trading?: Trading
 ): PublicCoinSummaryDto | null {
   const coin = COIN_BY_ID[coinId]
   const room = market.rooms[coinId]
@@ -308,8 +314,9 @@ export function serializeCoinSummary(
     relistAt: room.relistAt !== null ? simSecToMs(room.relistAt, market.nowSec, serverTimeMs) : null,
     nextCoinId: room.nextCoinId,
     riders: room.riders,
-    longRatio: room.longRatio,
-    shortRatio: room.shortRatio,
+    ...(trading?.pools(room) ?? {
+      longPool: room.longPool, shortPool: room.shortPool, longRatio: room.longRatio, shortRatio: room.shortRatio
+    }),
     lastTickDir: room.lastTickDir,
     rumor: room.rumor,
     rugReason: room.rugReason,
@@ -326,11 +333,12 @@ export function serializeCoinSummary(
 
 export function serializeMarketSnapshot(
   market: MarketState,
-  serverTimeMs: number
+  serverTimeMs: number,
+  trading?: Trading
 ): MarketSnapshotPayload {
   const coins: PublicCoinSummaryDto[] = []
   for (const c of market.activeCoins) {
-    const dto = serializeCoinSummary(market, c.id, serverTimeMs)
+    const dto = serializeCoinSummary(market, c.id, serverTimeMs, trading)
     if (dto) coins.push(dto)
   }
   return {
@@ -346,12 +354,16 @@ export function serializeRoomSnapshot(
   market: MarketState,
   coinId: string,
   chat: ChatMessageDto[],
-  serverTimeMs: number
+  serverTimeMs: number,
+  trading?: Trading
 ): RoomSnapshotPayload | null {
   const room = market.rooms[coinId]
   if (!room) return null
   return {
     coinId,
+    ...(trading?.pools(room) ?? {
+      longPool: room.longPool, shortPool: room.shortPool, longRatio: room.longRatio, shortRatio: room.shortRatio
+    }),
     roundNum: room.roundNum,
     status: room.status,
     phase: room.phase,
@@ -372,6 +384,9 @@ export class MarketHub {
   private readonly createWebSocketPair: WebSocketPairFactory
   private readonly createUpgradeResponse: (client: ServerWebSocket) => Response
   readonly market: MarketState
+  private readonly trading: Trading
+  private tail = Promise.resolve()
+  private loaded = false
 
   private seq = 0
   private readonly blockedByUser = new Map<string, Set<string>>()
@@ -389,6 +404,11 @@ export class MarketHub {
       options.createUpgradeResponse ??
       (client => new Response(null, { status: 101, webSocket: client } as ResponseInit))
     this.market = createMarket('시장', this.random)
+    this.trading = new Trading(env.DB, this.market, this.now, (user, update) => {
+      for (const ws of this.ctx.getWebSockets()) {
+        if (this.getAttachment(ws)?.userId === user) this.send(ws, this.envelope('portfolio.update', update))
+      }
+    })
     this.seedFeedCursors()
   }
 
@@ -464,7 +484,7 @@ export class MarketHub {
   }
 
   private async cancelAlarmIfIdle(): Promise<void> {
-    if (this.ctx.getWebSockets().length === 0) {
+    if (!this.trading.active && this.ctx.getWebSockets().length === 0) {
       await this.ctx.storage.deleteAlarm()
     }
   }
@@ -478,8 +498,59 @@ export class MarketHub {
     }
   }
 
-  async fetch(request: Request): Promise<Response> {
+  // Awaiting D1 yields the DO input gate. Keep commands, ticks and socket reads
+  // in one queue even while external I/O is in flight.
+  private serial<T>(action: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(async () => {
+      if (!this.loaded) {
+        const saved = await this.ctx.storage.get('trading-v1')
+        await this.trading.restore()
+        if (this.trading.active && !saved) throw new Error('Missing trading checkpoint')
+        if (saved && this.trading.active) {
+          Object.assign(this.market, saved.market)
+          this.seq = saved.seq
+          this.seedFeedCursors()
+          // Already committed exits have no matching open position ID.
+          await this.trading.settle(saved.pending)
+        }
+        this.loaded = true
+      }
+      return action()
+    })
+    this.tail = run.then(() => {}, () => { this.loaded = false })
+    return run
+  }
+
+  private checkpoint(pending: Exit[]) {
+    return this.ctx.storage.put('trading-v1', { market: this.market, pending, seq: this.seq })
+  }
+
+  fetch(request: Request) {
+    return this.serial(() => this.handleRequest(request))
+  }
+
+  private async handleRequest(request: Request): Promise<Response> {
     const url = new URL(request.url)
+
+    if (url.pathname.startsWith('/api/')) {
+      const user = request.headers.get('x-antmarket-user-id')
+      const reply = (data: unknown, status = 200) =>
+        Response.json(data, { status, headers: { 'cache-control': 'no-store' } })
+      if (!user) return reply({ error: 'Session required' }, 401)
+      const data = request.body ? await request.json().catch(() => null) : {}
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return reply({ error: 'Invalid payload' }, 400)
+      try {
+        if (url.pathname === '/api/orders/open') {
+          await this.ensureAlarmScheduled()
+          if (!this.trading.active) await this.checkpoint([])
+        }
+        const result = await this.trading.request(user, url.pathname, data as Record<string, unknown>)
+        return reply(result)
+      } catch (e) {
+        if (e instanceof OrderError) return reply({ error: e.message }, 400)
+        throw e
+      }
+    }
 
     if (url.pathname === '/internal/sync' && request.method === 'POST') {
       const event = (await request.json().catch(() => null)) as HubSyncEvent | null
@@ -526,9 +597,10 @@ export class MarketHub {
           { serverTime }
         )
       )
+      this.send(server, this.envelope('portfolio.snapshot', await this.trading.snapshot(userId), { serverTime }))
       this.send(
         server,
-        this.envelope('market.snapshot', serializeMarketSnapshot(this.market, serverTime), {
+        this.envelope('market.snapshot', serializeMarketSnapshot(this.market, serverTime, this.trading), {
           seq: this.seq,
           serverTime
         })
@@ -562,11 +634,14 @@ export class MarketHub {
     }
   }
 
-  async alarm(): Promise<void> {
+  alarm() {
+    return this.serial(() => this.advance())
+  }
+
+  private async advance(): Promise<void> {
     const sockets = this.ctx.getWebSockets()
-    if (sockets.length === 0) {
-      return
-    }
+    if (!sockets.length && !this.trading.active) return
+    const pending = new Map<string, Exit>()
 
     const pendingEvents: PendingRoomEvent[] = []
     const serverTime = this.now()
@@ -588,6 +663,7 @@ export class MarketHub {
       })
 
       stepMarket(this.market, HUB_STEP_DT_SEC, this.random)
+      this.trading.evaluate(pending)
 
       for (let idx = 0; idx < this.market.activeCoins.length; idx++) {
         const prev = before[idx]
@@ -630,7 +706,7 @@ export class MarketHub {
             (prev.status === 'delisted' && curRoom.status === 'active') ||
             curRoom.roundNum > prev.roundNum)
         ) {
-          const coinDto = serializeCoinSummary(this.market, curCoin.id, serverTime)
+          const coinDto = serializeCoinSummary(this.market, curCoin.id, serverTime, this.trading)
           if (coinDto) {
             pendingEvents.push({
               kind: 'relisted',
@@ -656,6 +732,13 @@ export class MarketHub {
       }
     }
 
+    if (this.trading.active) {
+      // Persist the first crossing in this tick before committing any D1 batches.
+      const exits = [...pending.values()]
+      await this.checkpoint(exits)
+      await this.trading.settle(exits)
+    }
+
     for (const ev of pendingEvents) {
       this.seq += 1
       const msg: ServerWsMessage =
@@ -669,7 +752,7 @@ export class MarketHub {
 
     const coinSummaries: PublicCoinSummaryDto[] = []
     for (const c of this.market.activeCoins) {
-      const dto = serializeCoinSummary(this.market, c.id, serverTime)
+      const dto = serializeCoinSummary(this.market, c.id, serverTime, this.trading)
       if (dto) coinSummaries.push(dto)
     }
     const activeEvent = serializeGlobalEvent(this.market.activeEvent, this.market.nowSec, serverTime)
@@ -718,10 +801,14 @@ export class MarketHub {
       this.send(ws, this.envelope('market.tick', payload, { seq: this.seq, serverTime }))
     }
 
-    await this.ctx.storage.setAlarm(this.now() + HUB_TICK_MS)
+    if (sockets.length || this.trading.active) await this.ctx.storage.setAlarm(this.now() + HUB_TICK_MS)
   }
 
-  async webSocketMessage(ws: ServerWebSocket, message: string | ArrayBuffer): Promise<void> {
+  webSocketMessage(ws: ServerWebSocket, message: string | ArrayBuffer) {
+    return this.serial(() => this.handleMessage(ws, message))
+  }
+
+  private async handleMessage(ws: ServerWebSocket, message: string | ArrayBuffer): Promise<void> {
     const att = this.getAttachment(ws)
     if (!att) {
       ws.close(4401, 'Session required')
@@ -771,7 +858,7 @@ export class MarketHub {
       ws.serializeAttachment(att)
       const chat = await queryRoomChatMessages(this.env.DB, att.userId, coinId, ROOM_CHAT_LIMIT)
       const serverTime = this.now()
-      const snap = serializeRoomSnapshot(this.market, coinId, chat, serverTime)
+      const snap = serializeRoomSnapshot(this.market, coinId, chat, serverTime, this.trading)
       if (!snap) {
         this.sendError(ws, 'INVALID_COIN', '존재하지 않는 종목입니다.', requestId)
         return
@@ -793,7 +880,7 @@ export class MarketHub {
         this.sendError(ws, 'INVALID_COIN', '채팅을 보낼 수 없는 종목입니다.', requestId)
         return
       }
-      const senderSide = sanitizePublicSide(payload.senderSide)
+      const senderSide = this.trading.side(att.userId, coinId) ?? sanitizePublicSide(payload.senderSide)
       if (senderSide === null) {
         this.sendError(ws, 'INVALID_PAYLOAD', '잘못된 포지션 표기입니다.', requestId)
         return
@@ -867,20 +954,20 @@ export class MarketHub {
       return
     }
 
-    this.sendError(ws, 'UNKNOWN_TYPE', '지원하지 않는 메시지 유형입니다.', requestId)
+    this.sendError(ws, 'UNKNOWN_TYPE', '알 수 없는 메시지 유형입니다.', requestId)
   }
 
   async webSocketClose(ws: ServerWebSocket, code: number, reason: string): Promise<void> {
     try {
       ws.close(code, reason)
     } catch {}
-    await this.cancelAlarmIfIdle()
+    await this.serial(() => this.cancelAlarmIfIdle())
   }
 
   async webSocketError(ws: ServerWebSocket): Promise<void> {
     try {
       ws.close(1011, 'Socket error')
     } catch {}
-    await this.cancelAlarmIfIdle()
+    await this.serial(() => this.cancelAlarmIfIdle())
   }
 }

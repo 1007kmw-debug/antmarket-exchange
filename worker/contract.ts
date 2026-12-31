@@ -20,6 +20,70 @@ export type WsEnvelope<TType extends string, TPayload> = {
 }
 
 export type PublicSide = 'long' | 'short'
+export type WalletDto = {
+  cashBeans: number
+  realizedPnl: number
+  winCount: number
+  lossCount: number
+  rescueCount: number
+  lastRescueAt: number | null
+  version: number
+}
+export type TpSlPatch = { tpPrice?: number | null; slPrice?: number | null }
+export type OpenOrderRequest = TpSlPatch & {
+  coinId: string
+  side: PublicSide
+  leverage: import('../src/leverage.ts').Leverage
+  marginBeans: number
+  idempotencyKey?: string
+  season?: number
+}
+export type CloseOrderRequest = {
+  coinId: string
+  mode: 'half' | 'all'
+  idempotencyKey?: string
+  season?: number
+}
+export type ServerPositionDto = Omit<OpenOrderRequest, 'idempotencyKey'> & Required<TpSlPatch> & {
+  id: string
+  season: number
+  entryPrice: number
+  liqPrice: number | null
+  openedAt: number
+  realizedPnl: number
+}
+export type TradeReceiptDto = {
+  id: string
+  type: 'open' | 'add' | 'half_close' | 'close' | 'tp' | 'sl' | 'liquidation' |
+    'delist_shield' | 'delist_loss' | 'delist_short' | 'rescue'
+  coinId: string | null
+  season: number | null
+  side: PublicSide | null
+  leverage: number | null
+  price: number | null
+  marginBeans: number
+  realizedPnl: number
+  amountDelta: number
+  balanceAfter: number
+  createdAt: number
+}
+export type PortfolioSnapshotPayload = { wallet: WalletDto; positions: ServerPositionDto[] }
+export type PortfolioResponse = PortfolioSnapshotPayload & { recentTrades: TradeReceiptDto[] }
+export type PortfolioUpdatePayload = PortfolioSnapshotPayload & {
+  reason: TradeReceiptDto['type'] | 'tpsl'
+  receipt?: TradeReceiptDto
+}
+export type LeaderboardResponse = {
+  myRank: number | null
+  rankings: Array<PublicUser & {
+    totalEquity: number
+    cashBeans: number
+    unrealizedPnl: number
+    returnRate: number
+    winRate: number
+    rank: number
+  }>
+}
 export type PublicRisk = 'low' | 'mid' | 'high'
 export type PublicTheme = 'office' | 'food' | 'commute'
 export type PublicPhase = 'countdown' | 'flying' | 'rugged'
@@ -95,6 +159,8 @@ export type PublicCoinSummaryDto = {
   relistAt: number | null
   nextCoinId: string | null
   riders: number
+  longPool?: number
+  shortPool?: number
   longRatio: number
   shortRatio: number
   lastTickDir: -1 | 0 | 1
@@ -172,6 +238,10 @@ export type MarketSnapshotPayload = {
 }
 
 export type RoomSnapshotPayload = {
+  longPool?: number
+  shortPool?: number
+  longRatio?: number
+  shortRatio?: number
   coinId: string
   roundNum: number
   status: PublicStatus
@@ -227,6 +297,8 @@ export type PongPayload = {
 }
 
 export type ServerWsMessage =
+  | WsEnvelope<'portfolio.snapshot', PortfolioSnapshotPayload>
+  | WsEnvelope<'portfolio.update', PortfolioUpdatePayload>
   | WsEnvelope<'session.ready', SessionReadyPayload>
   | WsEnvelope<'market.snapshot', MarketSnapshotPayload>
   | WsEnvelope<'room.snapshot', RoomSnapshotPayload>

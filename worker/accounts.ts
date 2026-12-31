@@ -114,8 +114,8 @@ async function issueGuest(req: Request, db: D1Database, mode: CopyMode, json: Re
 }
 
 function authenticated(db: D1Database, digest: string) {
-  return db.prepare(`SELECT u.id, u.guest_id AS guestId, u.public_id AS publicId, u.nickname, w.cash
-    FROM sessions s JOIN users u ON u.id=s.user_id JOIN wallets w ON w.user_id=u.id
+  return db.prepare(`SELECT u.id, u.guest_id AS guestId, u.public_id AS publicId, u.nickname, COALESCE(w.cash,0) AS cash
+    FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN wallets w ON w.user_id=u.id
     WHERE s.token_hash=? AND s.expires_at>?`).bind(digest, new Date().toISOString()).first<User>()
 }
 

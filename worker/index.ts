@@ -267,6 +267,25 @@ export default {
       if (!checkRateLimit(request, 'account')) return json({ error: 'Too many requests' }, 429)
     }
 
+    const route = request.method + ' ' + url.pathname
+    if (['GET /api/portfolio', 'GET /api/leaderboard', 'POST /api/orders/open',
+      'POST /api/orders/close', 'POST /api/wallet/rescue'].includes(route) ||
+      /^PATCH \/api\/positions\/[\w-]+\/tpsl$/.test(route)) {
+      try {
+        const user = await authenticateRequest(request, env.DB)
+        if (!user) return json({ error: 'Session required' }, 401)
+        if (!env.MARKET_HUB) return json({ error: 'MarketHub unavailable' }, 503)
+        const hub = env.MARKET_HUB.get(env.MARKET_HUB.idFromName(HUB_INSTANCE_NAME))
+        const body = request.body ? await request.text() : undefined
+        if (body && body.length > 4096) return json({ error: 'Invalid payload' }, 413)
+        return await hub.fetch('https://market-hub' + url.pathname, {
+          method: request.method, headers: { 'x-antmarket-user-id': user.id }, body
+        })
+      } catch {
+        return json({ error: 'Trading unavailable' }, 503)
+      }
+    }
+
     const notifyHub = async (event: HubSyncEvent) => {
       if (!env.MARKET_HUB) return
       try {

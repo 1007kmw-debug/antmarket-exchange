@@ -10,6 +10,13 @@ import {
 
 import { COPY } from './copy'
 import type {
+  LeaderboardResponse, PortfolioResponse, PortfolioUpdatePayload, OpenOrderRequest, CloseOrderRequest, TpSlPatch
+} from '../worker/contract'
+export type {
+  WalletDto, ServerPositionDto, TradeReceiptDto, PortfolioResponse, LeaderboardResponse,
+  PortfolioSnapshotPayload, PortfolioUpdatePayload, OpenOrderRequest, CloseOrderRequest, TpSlPatch
+} from '../worker/contract'
+import type {
   Account,
   ChatMessageDto,
   ClientWsMessage,
@@ -116,7 +123,10 @@ function writeLocal(entries: TraderEntry[]) {
   } catch {}
 }
 
-export async function fetchLeaderboard(): Promise<LeaderboardStats> {
+export function fetchLeaderboard(): Promise<LeaderboardStats>
+export function fetchLeaderboard(mode: 'server'): Promise<LeaderboardResponse>
+export async function fetchLeaderboard(mode?: 'server'): Promise<LeaderboardStats | LeaderboardResponse> {
+  if (mode === 'server') return requestApi<LeaderboardResponse>('/leaderboard')
   try {
     const res = await fetch('/api/stats', { headers: { accept: 'application/json' } })
     const ct = (res.headers.get('content-type') || '').toLowerCase()
@@ -208,6 +218,15 @@ async function requestApi<T>(path: string, method = 'GET', data?: object): Promi
 }
 
 export const fetchHealth = () => requestApi<Health>('/health')
+export const fetchPortfolio = () => requestApi<PortfolioResponse>('/portfolio')
+export const openOrder = (data: OpenOrderRequest) =>
+  requestApi<PortfolioUpdatePayload>('/orders/open', 'POST', data)
+export const closeOrder = (data: CloseOrderRequest) =>
+  requestApi<PortfolioUpdatePayload>('/orders/close', 'POST', data)
+export const updatePositionTpSl = (coinId: string, patch: TpSlPatch) =>
+  requestApi<PortfolioUpdatePayload>('/positions/' + encodeURIComponent(coinId) + '/tpsl', 'PATCH', patch)
+export const requestWalletRescue = (idempotencyKey?: string) =>
+  requestApi<PortfolioUpdatePayload>('/wallet/rescue', 'POST', { idempotencyKey })
 export const createGuestSession = (guestId?: string) =>
   requestApi<GuestSession>('/session/guest', 'POST', { guestId })
 export const fetchMe = () => requestApi<Account>('/me')
