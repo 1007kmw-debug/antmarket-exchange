@@ -4,7 +4,9 @@ import {
   type LeaderboardStats,
   type SubmitTraderResponse,
   type TraderEntry
-} from '../src/leaderboard'
+} from '../src/leaderboard.ts'
+import { accountRoute, disallowedText } from './accounts.ts'
+import type { CopyMode } from '../src/copy.ts'
 
 interface D1Result<T = Record<string, unknown>> {
   results: T[]
@@ -18,8 +20,9 @@ interface D1PreparedStatement {
   run(): Promise<D1Result>
 }
 
-interface D1Database {
+export interface D1Database {
   prepare(query: string): D1PreparedStatement
+  batch(statements: D1PreparedStatement[]): Promise<D1Result[]>
 }
 
 interface AssetsFetcher {
@@ -29,6 +32,7 @@ interface AssetsFetcher {
 interface Env {
   DB: D1Database
   ASSETS: AssetsFetcher
+  COPY_MODE?: CopyMode
 }
 
 type TraderRow = {
@@ -47,18 +51,19 @@ const RATE_LIMIT_MAX = 30
 const RATE_LIMIT_WINDOW_MS = 60_000
 const ipHits = new Map<string, number[]>()
 
-function checkRateLimit(request: Request, nowMs = Date.now()): boolean {
+function checkRateLimit(request: Request, bucket = 'score', nowMs = Date.now()): boolean {
   const ip =
     request.headers.get('cf-connecting-ip') ||
     request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
     'unknown'
-  const recent = (ipHits.get(ip) ?? []).filter(ts => nowMs - ts < RATE_LIMIT_WINDOW_MS)
+  const key = bucket + ':' + ip
+  const recent = (ipHits.get(key) ?? []).filter(ts => nowMs - ts < RATE_LIMIT_WINDOW_MS)
   if (recent.length >= RATE_LIMIT_MAX) {
-    ipHits.set(ip, recent)
+    ipHits.set(key, recent)
     return false
   }
   recent.push(nowMs)
-  ipHits.set(ip, recent)
+  ipHits.set(key, recent)
   if (ipHits.size > 500) {
     for (const [k, v] of ipHits) {
       const f = v.filter(ts => nowMs - ts < RATE_LIMIT_WINDOW_MS)
@@ -83,12 +88,12 @@ function mapRow(r: TraderRow): TraderEntry {
   return {
     id: r.id,
     dayKey: r.day_key,
-    nickname: r.nickname,
+    nickname: disallowedText(r.nickname) ? '익명개미' : r.nickname,
     equity: r.equity,
     maxMult: r.max_mult,
     betrayals: r.betrayals,
     bankruptcies: r.bankruptcies,
-    title: r.title,
+    title: disallowedText(r.title) ? '개미' : r.title,
     updatedAt: r.updated_at
   }
 }
@@ -201,6 +206,21 @@ export default {
       }
     }
 
-    return json({ error: 'Not found' }, 404)
+    const copyMode = env.COPY_MODE === 'global' ? 'global' : 'toss'
+    if (url.pathname === '/api/health' && request.method === 'GET') {
+      return json({ ok: true, copyMode, serverTime: Date.now() })
+    }
+
+    if (request.method !== 'GET') {
+      const origin = request.headers.get('origin')
+      if (origin && origin !== url.origin) return json({ error: 'Invalid origin' }, 403)
+      if (!checkRateLimit(request, 'account')) return json({ error: 'Too many requests' }, 429)
+    }
+    try {
+      return await accountRoute(request, env.DB, copyMode, json)
+    } catch (error) {
+      console.error('Account request failed', error instanceof Error ? error.name : 'Unknown')
+      return json({ error: 'Database error' }, 500)
+    }
   }
 }

@@ -9,6 +9,10 @@ import {
 } from './leaderboard'
 
 import { COPY } from './copy'
+import type { Account, GuestSession, Health, PublicUser, ReportReason, Success } from '../worker/contract'
+
+export { REPORT_REASONS } from '../worker/contract'
+export type { Account, GuestSession, Health, PublicUser, ReportReason, Success } from '../worker/contract'
 
 const LOCAL_TRADERS_KEY = 'rugpull.localTraders.v3'
 
@@ -109,3 +113,41 @@ export async function syncTraderScore(payload: SubmitTraderRequest): Promise<Sub
   const rank = Math.max(1, sorted.findIndex(e => e.id === id) + 1)
   return { id, rank, stats }
 }
+
+// Account operations require a live server. Browser sessions use the HttpOnly cookie.
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function requestApi<T>(path: string, method = 'GET', data?: object): Promise<T> {
+  const response = await fetch('/api' + path, {
+    method,
+    credentials: 'same-origin',
+    headers: { accept: 'application/json', ...(data ? { 'content-type': 'application/json' } : {}) },
+    body: data ? JSON.stringify(data) : undefined
+  })
+  const result = await response.json().catch(() => null)
+  if (!response.ok || !result || typeof result !== 'object') {
+    throw new ApiError(response.status, result?.error ?? 'Invalid API response')
+  }
+  return result as T
+}
+
+export const fetchHealth = () => requestApi<Health>('/health')
+export const createGuestSession = (guestId?: string) =>
+  requestApi<GuestSession>('/session/guest', 'POST', { guestId })
+export const fetchMe = () => requestApi<Account>('/me')
+export const updateProfile = (nickname: string) =>
+  requestApi<Account>('/me/profile', 'PATCH', { nickname })
+export const fetchBlocks = () => requestApi<{ blocks: PublicUser[] }>('/me/blocks')
+export const blockUser = (publicId: string) =>
+  requestApi<Success>('/me/blocks/' + encodeURIComponent(publicId), 'PUT')
+export const unblockUser = (publicId: string) =>
+  requestApi<Success>('/me/blocks/' + encodeURIComponent(publicId), 'DELETE')
+export const reportMessage = (messageId: string, reason: ReportReason) =>
+  requestApi<Success>('/chat/reports', 'POST', { messageId, reason })

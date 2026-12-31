@@ -1,8 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "rugpull-exchange",
+  "name": "antmarket-exchange",
   "main": "worker/index.ts",
   "compatibility_date": "2026-01-01",
+  "vars": { "COPY_MODE": "toss" },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
@@ -12,8 +13,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "rugpull-db",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "database_name": "antmarket-db",
+      "database_id": "d6b977bb-f7a0-421d-993d-570ff08eaf4f",
       "migrations_dir": "migrations"
     }
   ]
