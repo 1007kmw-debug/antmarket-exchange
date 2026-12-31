@@ -9,10 +9,79 @@ import {
 } from './leaderboard'
 
 import { COPY } from './copy'
-import type { Account, GuestSession, Health, PublicUser, ReportReason, Success } from '../worker/contract'
+import type {
+  Account,
+  ChatMessageDto,
+  ClientWsMessage,
+  GuestSession,
+  Health,
+  MarketSnapshotPayload,
+  MarketTickPayload,
+  PongPayload,
+  PublicCandle,
+  PublicCoinSummaryDto,
+  PublicFeedItemDto,
+  PublicGlobalEventDto,
+  PublicGraveyardItemDto,
+  PublicLiquidationDto,
+  PublicPhase,
+  PublicRisk,
+  PublicSide,
+  PublicStatus,
+  PublicTheme,
+  PublicUpcomingCoinDto,
+  PublicUser,
+  PublicWaveDto,
+  ReportReason,
+  RoomChatResponse,
+  RoomDelistedPayload,
+  RoomRelistedPayload,
+  RoomSnapshotPayload,
+  ServerWsMessage,
+  SessionReadyPayload,
+  Success,
+  WsEnvelope,
+  WsErrorCode,
+  WsErrorPayload
+} from '../worker/contract'
+import { WS_PROTOCOL_VERSION } from '../worker/contract'
 
-export { REPORT_REASONS } from '../worker/contract'
-export type { Account, GuestSession, Health, PublicUser, ReportReason, Success } from '../worker/contract'
+export { REPORT_REASONS, WS_PROTOCOL_VERSION } from '../worker/contract'
+export type {
+  Account,
+  ChatMessageDto,
+  ClientWsMessage,
+  GuestSession,
+  Health,
+  MarketSnapshotPayload,
+  MarketTickPayload,
+  PongPayload,
+  PublicCandle,
+  PublicCoinSummaryDto,
+  PublicFeedItemDto,
+  PublicGlobalEventDto,
+  PublicGraveyardItemDto,
+  PublicLiquidationDto,
+  PublicPhase,
+  PublicRisk,
+  PublicSide,
+  PublicStatus,
+  PublicTheme,
+  PublicUpcomingCoinDto,
+  PublicUser,
+  PublicWaveDto,
+  ReportReason,
+  RoomChatResponse,
+  RoomDelistedPayload,
+  RoomRelistedPayload,
+  RoomSnapshotPayload,
+  ServerWsMessage,
+  SessionReadyPayload,
+  Success,
+  WsEnvelope,
+  WsErrorCode,
+  WsErrorPayload
+}
 
 const LOCAL_TRADERS_KEY = 'rugpull.localTraders.v3'
 
@@ -151,3 +220,126 @@ export const unblockUser = (publicId: string) =>
   requestApi<Success>('/me/blocks/' + encodeURIComponent(publicId), 'DELETE')
 export const reportMessage = (messageId: string, reason: ReportReason) =>
   requestApi<Success>('/chat/reports', 'POST', { messageId, reason })
+export const fetchRoomChat = (coinId: string) =>
+  requestApi<RoomChatResponse>('/chat/' + encodeURIComponent(coinId))
+
+export type MarketSocketOptions = {
+  url?: string
+  reconnect?: boolean
+  maxReconnectDelayMs?: number
+  onOpen?: () => void
+  onClose?: (event: CloseEvent) => void
+  onError?: (event: Event) => void
+  onMessage?: (message: ServerWsMessage) => void
+}
+
+export type MarketSocketClient = {
+  subscribe: (coinId: string, requestId?: string) => boolean
+  unsubscribe: (coinId?: string, requestId?: string) => boolean
+  sendChat: (coinId: string, text: string, senderSide?: PublicSide, requestId?: string) => boolean
+  ping: (requestId?: string) => boolean
+  close: (code?: number, reason?: string) => void
+  readyState: () => number
+}
+
+function defaultWsUrl(): string {
+  const proto = typeof location !== 'undefined' && location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const host = typeof location !== 'undefined' ? location.host : 'localhost'
+  return `${proto}//${host}/api/ws`
+}
+
+export function connectMarketSocket(options: MarketSocketOptions = {}): MarketSocketClient {
+  const targetUrl = options.url ?? defaultWsUrl()
+  const autoReconnect = options.reconnect ?? true
+  const maxDelay = options.maxReconnectDelayMs ?? 15_000
+
+  let ws: WebSocket | null = null
+  let closedManually = false
+  let attempt = 0
+  let reconnectTimer: number | null = null
+
+  const clearTimer = () => {
+    if (reconnectTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+  }
+
+  const open = () => {
+    if (closedManually) return
+    const socket = new WebSocket(targetUrl)
+    ws = socket
+
+    socket.addEventListener('open', () => {
+      attempt = 0
+      options.onOpen?.()
+    })
+
+    socket.addEventListener('message', event => {
+      if (typeof event.data !== 'string') return
+      try {
+        const parsed = JSON.parse(event.data) as ServerWsMessage
+        if (parsed && typeof parsed === 'object' && parsed.v === WS_PROTOCOL_VERSION && typeof parsed.type === 'string') {
+          options.onMessage?.(parsed)
+        }
+      } catch {}
+    })
+
+    socket.addEventListener('error', event => {
+      options.onError?.(event)
+    })
+
+    socket.addEventListener('close', event => {
+      if (ws === socket) ws = null
+      options.onClose?.(event)
+      if (closedManually || !autoReconnect || event.code === 4001 || event.code === 4401) return
+      const delay = Math.min(maxDelay, 1000 * Math.pow(2, attempt))
+      attempt += 1
+      if (typeof window !== 'undefined') {
+        reconnectTimer = window.setTimeout(open, delay)
+      }
+    })
+  }
+
+  const send = (msg: ClientWsMessage): boolean => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false
+    ws.send(JSON.stringify(msg))
+    return true
+  }
+
+  open()
+
+  return {
+    subscribe: (coinId, requestId) =>
+      send({ v: WS_PROTOCOL_VERSION, type: 'room.subscribe', requestId, serverTime: Date.now(), payload: { coinId } }),
+    unsubscribe: (coinId, requestId) =>
+      send({
+        v: WS_PROTOCOL_VERSION,
+        type: 'room.unsubscribe',
+        requestId,
+        serverTime: Date.now(),
+        payload: coinId ? { coinId } : {}
+      }),
+    sendChat: (coinId, text, senderSide, requestId) =>
+      send({
+        v: WS_PROTOCOL_VERSION,
+        type: 'chat.send',
+        requestId,
+        serverTime: Date.now(),
+        payload: senderSide ? { coinId, text, senderSide } : { coinId, text }
+      }),
+    ping: requestId =>
+      send({ v: WS_PROTOCOL_VERSION, type: 'ping', requestId, serverTime: Date.now(), payload: { ts: Date.now() } }),
+    close: (code = 1000, reason = 'Client closed') => {
+      closedManually = true
+      clearTimer()
+      if (ws) {
+        try {
+          ws.close(code, reason)
+        } catch {}
+        ws = null
+      }
+    },
+    readyState: () => (ws ? ws.readyState : WebSocket.CLOSED)
+  }
+}

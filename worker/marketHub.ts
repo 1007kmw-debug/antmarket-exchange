@@ -1,0 +1,864 @@
+import { COIN_BY_ID } from '../src/coins.ts'
+import type { CopyMode } from '../src/copy.ts'
+import { getRoomLivePrice } from '../src/chartUtils.ts'
+import {
+  MAX_CANDLES,
+  createMarket,
+  stepMarket,
+  type ActiveGlobalEvent,
+  type Delisting,
+  type FeedItem,
+  type Liquidation,
+  type MarketState,
+  type RoomState
+} from '../src/engine.ts'
+import {
+  disallowedText,
+  queryBlockedPublicIds,
+  queryReportedMessageIds,
+  queryRoomChatMessages,
+  type HubSyncEvent
+} from './accounts.ts'
+import {
+  WS_PROTOCOL_VERSION,
+  type ChatMessageDto,
+  type MarketSnapshotPayload,
+  type MarketTickPayload,
+  type PublicCandle,
+  type PublicCoinSummaryDto,
+  type PublicFeedItemDto,
+  type PublicGlobalEventDto,
+  type PublicGraveyardItemDto,
+  type PublicLiquidationDto,
+  type PublicSide,
+  type PublicUpcomingCoinDto,
+  type RoomDelistedPayload,
+  type RoomRelistedPayload,
+  type RoomSnapshotPayload,
+  type ServerWsMessage,
+  type WsEnvelope,
+  type WsErrorCode
+} from './contract.ts'
+import type { D1Database } from './index.ts'
+
+export const HUB_INSTANCE_NAME = 'market-v1'
+export const HUB_TICK_MS = 2000
+export const HUB_STEP_DT_SEC = 0.1
+export const HUB_SUBSTEPS_PER_TICK = 20
+export const CHAT_MAX_LEN = 80
+export const CHAT_COOLDOWN_MS = 2200
+export const ROOM_CHAT_LIMIT = 50
+export const ROOM_FEED_LIMIT = 40
+export const ROOM_LIQ_LIMIT = 20
+
+const COIN_ID_RE = /^[a-z0-9_-]{1,32}$/i
+const EXTRA_CHAT_BANNED =
+  /카지노|바카라|토토|사설|도박|리딩방|유료방|텔레그램|오픈채팅|오픈톡|수익보장|원금보장|불법|마약|자살|자해|존나|좆|미친놈|미친년/i
+const SPAM_URL_OR_CONTACT =
+  /(?:https?:\/\/|www\.|t\.me\/|open\.kakao\.com|discord\.gg\/|bit\.ly\/|tinyurl\.com\/|[a-z0-9-]+\.(?:com|net|org|kr|io|gg|me|ly|xyz|shop|site)\b|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|(?:\+?\d{1,3}[\s.-]?)?01[016789][\s.-]?\d{3,4}[\s.-]?\d{4})/i
+
+export interface ServerWebSocket {
+  send(message: string): void
+  close(code?: number, reason?: string): void
+  serializeAttachment(value: unknown): void
+  deserializeAttachment(): unknown
+}
+
+export interface DurableObjectStorage {
+  getAlarm(): Promise<number | null>
+  setAlarm(scheduledTime: number | Date): Promise<void>
+  deleteAlarm(): Promise<void>
+}
+
+export interface DurableObjectState {
+  storage: DurableObjectStorage
+  acceptWebSocket(ws: ServerWebSocket, tags?: string[]): void
+  getWebSockets(tag?: string): ServerWebSocket[]
+}
+
+export interface DurableObjectId {
+  toString(): string
+}
+
+export interface DurableObjectStub {
+  fetch(input: Request | string, init?: RequestInit): Promise<Response>
+}
+
+export interface DurableObjectNamespace {
+  idFromName(name: string): DurableObjectId
+  get(id: DurableObjectId): DurableObjectStub
+}
+
+export interface MarketHubEnv {
+  DB: D1Database
+  COPY_MODE?: CopyMode
+}
+
+export type SocketAttachment = {
+  userId: string
+  publicId: string
+  nickname: string
+  copyMode: CopyMode
+  subscribedCoinId: string | null
+}
+
+type WebSocketPairFactory = () => [ServerWebSocket, ServerWebSocket]
+
+export type MarketHubOptions = {
+  now?: () => number
+  random?: () => number
+  createWebSocketPair?: WebSocketPairFactory
+  createUpgradeResponse?: (client: ServerWebSocket) => Response
+}
+
+type PendingRoomEvent =
+  | { kind: 'delisted'; payload: RoomDelistedPayload }
+  | { kind: 'relisted'; payload: RoomRelistedPayload }
+
+function defaultWebSocketPair(): [ServerWebSocket, ServerWebSocket] {
+  const Pair = (
+    globalThis as unknown as {
+      WebSocketPair?: new () => { 0: ServerWebSocket; 1: ServerWebSocket }
+    }
+  ).WebSocketPair
+  if (!Pair) throw new Error('WebSocketPair is unavailable in this runtime')
+  const pair = new Pair()
+  return [pair[0], pair[1]]
+}
+
+function simSecToMs(sec: number, marketNowSec: number, serverTimeMs: number): number {
+  return serverTimeMs + Math.round((sec - marketNowSec) * 1000)
+}
+
+function sanitizePublicSide(raw: unknown): PublicSide | undefined | null {
+  if (raw === undefined || raw === null) return undefined
+  if (raw === 'long' || raw === 'short') return raw
+  return null
+}
+
+export function validateChatMessage(
+  raw: unknown
+): { ok: true; text: string } | { ok: false; code: WsErrorCode; message: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, code: 'CHAT_EMPTY', message: '메시지를 입력해 주세요.' }
+  }
+  const normalized = raw
+    .normalize('NFKC')
+    .replace(/[\p{Cc}\p{Cf}]/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+  if (!normalized) {
+    return { ok: false, code: 'CHAT_EMPTY', message: '빈 메시지는 보낼 수 없습니다.' }
+  }
+  if (Array.from(normalized).length > CHAT_MAX_LEN) {
+    return { ok: false, code: 'CHAT_TOO_LONG', message: `채팅은 최대 ${CHAT_MAX_LEN}자까지 입력할 수 있습니다.` }
+  }
+  if (disallowedText(normalized) || EXTRA_CHAT_BANNED.test(normalized.replace(/\s+/gu, ''))) {
+    return { ok: false, code: 'CHAT_DISALLOWED', message: '사용할 수 없는 표현이 포함되어 있습니다.' }
+  }
+  if (SPAM_URL_OR_CONTACT.test(normalized)) {
+    return { ok: false, code: 'CHAT_DISALLOWED', message: '외부 링크나 연락처는 공유할 수 없습니다.' }
+  }
+  return { ok: true, text: normalized }
+}
+
+function serializeGlobalEvent(
+  event: ActiveGlobalEvent | null,
+  marketNowSec: number,
+  serverTimeMs: number
+): PublicGlobalEventDto | null {
+  if (!event) return null
+  return {
+    id: event.id,
+    theme: event.theme,
+    themeLabel: event.themeLabel,
+    title: event.title,
+    effectLabel: event.effectLabel,
+    startedAt: simSecToMs(event.startedAt, marketNowSec, serverTimeMs),
+    endsAt: simSecToMs(event.endsAt, marketNowSec, serverTimeMs)
+  }
+}
+
+function serializeFeedItem(
+  item: FeedItem,
+  marketNowSec: number,
+  serverTimeMs: number
+): PublicFeedItemDto {
+  const out: PublicFeedItemDto = {
+    id: item.id,
+    coinId: item.coinId,
+    kind: item.kind,
+    text: item.text,
+    tone: item.tone,
+    at: simSecToMs(item.at, marketNowSec, serverTimeMs)
+  }
+  if (item.sender !== undefined) out.sender = item.sender
+  if (item.senderBadge !== undefined) out.senderBadge = item.senderBadge
+  if (item.senderSide === 'long' || item.senderSide === 'short') out.senderSide = item.senderSide
+  return out
+}
+
+function serializeLiquidation(
+  liq: Liquidation,
+  marketNowSec: number,
+  serverTimeMs: number
+): PublicLiquidationDto {
+  return {
+    id: liq.id,
+    name: liq.name,
+    side: liq.side,
+    leverage: liq.leverage,
+    price: liq.price,
+    stake: liq.stake,
+    at: simSecToMs(liq.at, marketNowSec, serverTimeMs)
+  }
+}
+
+function serializeCandle(candle: RoomState['candles'][number]): PublicCandle {
+  return {
+    time: candle.time,
+    open: candle.open,
+    high: candle.high,
+    low: candle.low,
+    close: candle.close,
+    volume: candle.volume
+  }
+}
+
+export function serializeGraveyardItem(
+  item: Delisting,
+  marketNowSec: number,
+  serverTimeMs: number
+): PublicGraveyardItemDto {
+  return {
+    coinId: item.coinId,
+    ticker: item.ticker,
+    name: item.name,
+    season: item.season,
+    peakPrice: item.peakPrice,
+    lastTradingPrice: item.lastTradingPrice,
+    survivalSec: item.survivalSec,
+    delistedAt: simSecToMs(item.delistedAt, marketNowSec, serverTimeMs),
+    topExits: item.topExits.slice(0, 3).map(e => ({ name: e.name, pnl: e.pnl })),
+    mostTrapped: item.mostTrapped
+      ? {
+          name: item.mostTrapped.name,
+          entryPrice: item.mostTrapped.entryPrice,
+          loss: item.mostTrapped.loss
+        }
+      : null
+  }
+}
+
+export function serializeUpcoming(
+  market: MarketState,
+  serverTimeMs: number
+): PublicUpcomingCoinDto[] {
+  return market.upcoming.slice(0, 2).map(u => {
+    const replacedRoom = market.rooms[u.replaces]
+    const relistAt =
+      replacedRoom && replacedRoom.status === 'delisted' && replacedRoom.relistAt !== null
+        ? simSecToMs(replacedRoom.relistAt, market.nowSec, serverTimeMs)
+        : null
+    return {
+      id: u.id,
+      ticker: u.ticker,
+      name: u.name,
+      emoji: u.emoji,
+      risk: u.risk,
+      riskLabel: u.riskLabel,
+      theme: u.theme,
+      replaces: u.replaces,
+      rumor: u.rumors[0] ?? '',
+      relistAt
+    }
+  })
+}
+
+export function serializeCoinSummary(
+  market: MarketState,
+  coinId: string,
+  serverTimeMs: number
+): PublicCoinSummaryDto | null {
+  const coin = COIN_BY_ID[coinId]
+  const room = market.rooms[coinId]
+  if (!coin || !room) return null
+  const isDelisted = room.status === 'delisted'
+  const price = isDelisted ? 0 : getRoomLivePrice(room, coin.basePrice)
+  const changePct = isDelisted ? -100 : (price / coin.basePrice - 1) * 100
+  return {
+    id: coin.id,
+    ticker: coin.ticker,
+    name: coin.name,
+    emoji: coin.emoji,
+    tag: coin.tag,
+    badgeColor: coin.badgeColor,
+    risk: coin.risk,
+    riskLabel: coin.riskLabel,
+    theme: coin.theme,
+    basePrice: coin.basePrice,
+    price,
+    changePct,
+    sparkline: room.sparkline.slice(-28),
+    roundNum: room.roundNum,
+    status: room.status,
+    phase: room.phase,
+    phaseElapsed: room.phaseElapsed,
+    delistedAt: room.delistedAt !== null ? simSecToMs(room.delistedAt, market.nowSec, serverTimeMs) : null,
+    relistAt: room.relistAt !== null ? simSecToMs(room.relistAt, market.nowSec, serverTimeMs) : null,
+    nextCoinId: room.nextCoinId,
+    riders: room.riders,
+    longRatio: room.longRatio,
+    shortRatio: room.shortRatio,
+    lastTickDir: room.lastTickDir,
+    rumor: room.rumor,
+    rugReason: room.rugReason,
+    activeWave: room.activeWave
+      ? {
+          kind: room.activeWave.kind,
+          startedAt: simSecToMs(room.activeWave.startedAt, market.nowSec, serverTimeMs),
+          durationSec: room.activeWave.durationSec,
+          movePct: room.activeWave.movePct
+        }
+      : null
+  }
+}
+
+export function serializeMarketSnapshot(
+  market: MarketState,
+  serverTimeMs: number
+): MarketSnapshotPayload {
+  const coins: PublicCoinSummaryDto[] = []
+  for (const c of market.activeCoins) {
+    const dto = serializeCoinSummary(market, c.id, serverTimeMs)
+    if (dto) coins.push(dto)
+  }
+  return {
+    coins,
+    graveyard: market.graveyard.slice(0, 30).map(g => serializeGraveyardItem(g, market.nowSec, serverTimeMs)),
+    upcoming: serializeUpcoming(market, serverTimeMs),
+    activeEvent: serializeGlobalEvent(market.activeEvent, market.nowSec, serverTimeMs),
+    hanRiverQueue: market.hanRiverQueue
+  }
+}
+
+export function serializeRoomSnapshot(
+  market: MarketState,
+  coinId: string,
+  chat: ChatMessageDto[],
+  serverTimeMs: number
+): RoomSnapshotPayload | null {
+  const room = market.rooms[coinId]
+  if (!room) return null
+  return {
+    coinId,
+    roundNum: room.roundNum,
+    status: room.status,
+    phase: room.phase,
+    candles: room.candles.slice(-MAX_CANDLES).map(serializeCandle),
+    chat,
+    feed: room.feed.slice(0, ROOM_FEED_LIMIT).map(f => serializeFeedItem(f, market.nowSec, serverTimeMs)),
+    liquidations: room.liquidations
+      .slice(0, ROOM_LIQ_LIMIT)
+      .map(l => serializeLiquidation(l, market.nowSec, serverTimeMs))
+  }
+}
+
+export class MarketHub {
+  private readonly ctx: DurableObjectState
+  private readonly env: MarketHubEnv
+  private readonly now: () => number
+  private readonly random: () => number
+  private readonly createWebSocketPair: WebSocketPairFactory
+  private readonly createUpgradeResponse: (client: ServerWebSocket) => Response
+  readonly market: MarketState
+
+  private seq = 0
+  private readonly blockedByUser = new Map<string, Set<string>>()
+  private readonly reportedByUser = new Map<string, Set<string>>()
+  private readonly lastChatAtByUser = new Map<string, number>()
+  private readonly lastFeedIdByCoin = new Map<string, string>()
+
+  constructor(ctx: DurableObjectState, env: MarketHubEnv, options: MarketHubOptions = {}) {
+    this.ctx = ctx
+    this.env = env
+    this.now = options.now ?? (() => Date.now())
+    this.random = options.random ?? (() => Math.random())
+    this.createWebSocketPair = options.createWebSocketPair ?? defaultWebSocketPair
+    this.createUpgradeResponse =
+      options.createUpgradeResponse ??
+      (client => new Response(null, { status: 101, webSocket: client } as ResponseInit))
+    this.market = createMarket('시장', this.random)
+    this.seedFeedCursors()
+  }
+
+  private seedFeedCursors() {
+    for (const c of this.market.activeCoins) {
+      const first = this.market.rooms[c.id]?.feed[0]
+      if (first) this.lastFeedIdByCoin.set(c.id, first.id)
+    }
+  }
+
+  private envelope<TType extends string, TPayload>(
+    type: TType,
+    payload: TPayload,
+    opts?: { seq?: number; requestId?: string; serverTime?: number }
+  ): WsEnvelope<TType, TPayload> {
+    return {
+      v: WS_PROTOCOL_VERSION,
+      type,
+      ...(opts?.seq !== undefined ? { seq: opts.seq } : {}),
+      ...(opts?.requestId !== undefined ? { requestId: opts.requestId } : {}),
+      serverTime: opts?.serverTime ?? this.now(),
+      payload
+    }
+  }
+
+  private send(ws: ServerWebSocket, msg: ServerWsMessage) {
+    try {
+      ws.send(JSON.stringify(msg))
+    } catch {
+      // Closed or stale socket; hibernation cleanup handles it on close/error.
+    }
+  }
+
+  private sendError(ws: ServerWebSocket, code: WsErrorCode, message: string, requestId?: string) {
+    this.send(ws, this.envelope('error', { code, message }, { requestId }))
+  }
+
+  private getAttachment(ws: ServerWebSocket): SocketAttachment | null {
+    const raw = ws.deserializeAttachment()
+    if (!raw || typeof raw !== 'object') return null
+    const obj = raw as Partial<SocketAttachment>
+    if (
+      typeof obj.userId !== 'string' ||
+      typeof obj.publicId !== 'string' ||
+      typeof obj.nickname !== 'string'
+    ) {
+      return null
+    }
+    return {
+      userId: obj.userId,
+      publicId: obj.publicId,
+      nickname: obj.nickname,
+      copyMode: obj.copyMode === 'global' ? 'global' : 'toss',
+      subscribedCoinId: typeof obj.subscribedCoinId === 'string' ? obj.subscribedCoinId : null
+    }
+  }
+
+  private async ensureModerationLoaded(userId: string, force = false): Promise<void> {
+    if (!force && this.blockedByUser.has(userId) && this.reportedByUser.has(userId)) return
+    const [blocked, reported] = await Promise.all([
+      queryBlockedPublicIds(this.env.DB, userId),
+      queryReportedMessageIds(this.env.DB, userId)
+    ])
+    this.blockedByUser.set(userId, new Set(blocked))
+    this.reportedByUser.set(userId, new Set(reported))
+  }
+
+  private async ensureAlarmScheduled(): Promise<void> {
+    const existing = await this.ctx.storage.getAlarm()
+    if (existing === null || existing === undefined) {
+      await this.ctx.storage.setAlarm(this.now() + HUB_TICK_MS)
+    }
+  }
+
+  private async cancelAlarmIfIdle(): Promise<void> {
+    if (this.ctx.getWebSockets().length === 0) {
+      await this.ctx.storage.deleteAlarm()
+    }
+  }
+
+  private decodeHeaderValue(raw: string | null): string {
+    if (!raw) return ''
+    try {
+      return decodeURIComponent(raw)
+    } catch {
+      return raw
+    }
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url)
+
+    if (url.pathname === '/internal/sync' && request.method === 'POST') {
+      const event = (await request.json().catch(() => null)) as HubSyncEvent | null
+      if (!event || typeof event !== 'object' || typeof event.type !== 'string') {
+        return new Response(JSON.stringify({ error: 'Invalid sync event' }), { status: 400 })
+      }
+      this.applySyncEvent(event)
+      return new Response(JSON.stringify({ ok: true }), {
+        headers: { 'content-type': 'application/json; charset=utf-8' }
+      })
+    }
+
+    if (url.pathname === '/ws' && request.method === 'GET') {
+      const userId = request.headers.get('x-antmarket-user-id')
+      const publicId = request.headers.get('x-antmarket-public-id')
+      const nickname = this.decodeHeaderValue(request.headers.get('x-antmarket-nickname')) || '익명개미'
+      const copyMode: CopyMode =
+        request.headers.get('x-antmarket-copy-mode') === 'global' ? 'global' : 'toss'
+      if (!userId || !publicId) {
+        return new Response(JSON.stringify({ error: 'Session required' }), { status: 401 })
+      }
+
+      const [client, server] = this.createWebSocketPair()
+      const attachment: SocketAttachment = {
+        userId,
+        publicId,
+        nickname,
+        copyMode,
+        subscribedCoinId: null
+      }
+      this.ctx.acceptWebSocket(server)
+      server.serializeAttachment(attachment)
+
+      await this.ensureModerationLoaded(userId, true)
+      await this.ensureAlarmScheduled()
+
+      const serverTime = this.now()
+      const blockedUserIds = Array.from(this.blockedByUser.get(userId) ?? [])
+      this.send(
+        server,
+        this.envelope(
+          'session.ready',
+          { publicId, nickname, copyMode, blockedUserIds },
+          { serverTime }
+        )
+      )
+      this.send(
+        server,
+        this.envelope('market.snapshot', serializeMarketSnapshot(this.market, serverTime), {
+          seq: this.seq,
+          serverTime
+        })
+      )
+
+      return this.createUpgradeResponse(client)
+    }
+
+    return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 })
+  }
+
+  private applySyncEvent(event: HubSyncEvent) {
+    if (event.type === 'block.add') {
+      const set = this.blockedByUser.get(event.userId) ?? new Set<string>()
+      set.add(event.blockedPublicId)
+      this.blockedByUser.set(event.userId, set)
+    } else if (event.type === 'block.remove') {
+      this.blockedByUser.get(event.userId)?.delete(event.blockedPublicId)
+    } else if (event.type === 'report.add') {
+      const set = this.reportedByUser.get(event.userId) ?? new Set<string>()
+      set.add(event.messageId)
+      this.reportedByUser.set(event.userId, set)
+    } else if (event.type === 'profile.update') {
+      for (const ws of this.ctx.getWebSockets()) {
+        const att = this.getAttachment(ws)
+        if (att && att.userId === event.userId) {
+          att.nickname = event.nickname
+          ws.serializeAttachment(att)
+        }
+      }
+    }
+  }
+
+  async alarm(): Promise<void> {
+    const sockets = this.ctx.getWebSockets()
+    if (sockets.length === 0) {
+      return
+    }
+
+    const pendingEvents: PendingRoomEvent[] = []
+    const serverTime = this.now()
+
+    for (let step = 0; step < HUB_SUBSTEPS_PER_TICK; step++) {
+      const before = this.market.activeCoins.map(c => {
+        const r = this.market.rooms[c.id]
+        return {
+          id: c.id,
+          status: r?.status ?? 'active',
+          roundNum: r?.roundNum ?? 1
+        }
+      })
+
+      stepMarket(this.market, HUB_STEP_DT_SEC, this.random)
+
+      for (let idx = 0; idx < this.market.activeCoins.length; idx++) {
+        const prev = before[idx]
+        const curCoin = this.market.activeCoins[idx]
+        const curRoom = this.market.rooms[curCoin.id]
+        if (!curRoom) continue
+
+        if (prev && prev.id === curCoin.id && prev.status === 'active' && curRoom.status === 'delisted') {
+          const settlement = curRoom.settlement
+          pendingEvents.push({
+            kind: 'delisted',
+            payload: {
+              coinId: curCoin.id,
+              ticker: curCoin.ticker,
+              name: curCoin.name,
+              roundNum: curRoom.roundNum,
+              delistedAt: simSecToMs(curRoom.delistedAt ?? this.market.nowSec, this.market.nowSec, serverTime),
+              relistAt: simSecToMs(curRoom.relistAt ?? this.market.nowSec, this.market.nowSec, serverTime),
+              peakPrice: settlement?.peakPrice ?? curRoom.peakMult * curCoin.basePrice,
+              lastTradingPrice: settlement?.lastTradingPrice ?? curCoin.basePrice,
+              survivalSec: settlement?.survivalSec ?? 0,
+              reason: curRoom.rugReason,
+              nextCoinId: curRoom.nextCoinId,
+              graveyardItem: settlement
+                ? serializeGraveyardItem(settlement, this.market.nowSec, serverTime)
+                : null
+            }
+          })
+        } else if (
+          prev &&
+          (prev.id !== curCoin.id ||
+            (prev.status === 'delisted' && curRoom.status === 'active') ||
+            curRoom.roundNum > prev.roundNum)
+        ) {
+          const coinDto = serializeCoinSummary(this.market, curCoin.id, serverTime)
+          if (coinDto) {
+            pendingEvents.push({
+              kind: 'relisted',
+              payload: {
+                oldCoinId: prev.id,
+                coinId: curCoin.id,
+                roundNum: curRoom.roundNum,
+                coin: coinDto,
+                upcoming: serializeUpcoming(this.market, serverTime)
+              }
+            })
+          }
+          if (prev.id !== curCoin.id) {
+            for (const ws of sockets) {
+              const att = this.getAttachment(ws)
+              if (att && att.subscribedCoinId === prev.id) {
+                att.subscribedCoinId = curCoin.id
+                ws.serializeAttachment(att)
+              }
+            }
+          }
+        }
+      }
+    }
+
+    for (const ev of pendingEvents) {
+      this.seq += 1
+      const msg: ServerWsMessage =
+        ev.kind === 'delisted'
+          ? this.envelope('room.delisted', ev.payload, { seq: this.seq, serverTime })
+          : this.envelope('room.relisted', ev.payload, { seq: this.seq, serverTime })
+      for (const ws of sockets) {
+        this.send(ws, msg)
+      }
+    }
+
+    const coinSummaries: PublicCoinSummaryDto[] = []
+    for (const c of this.market.activeCoins) {
+      const dto = serializeCoinSummary(this.market, c.id, serverTime)
+      if (dto) coinSummaries.push(dto)
+    }
+    const activeEvent = serializeGlobalEvent(this.market.activeEvent, this.market.nowSec, serverTime)
+    const feedDeltaByCoin = new Map<string, PublicFeedItemDto[]>()
+    for (const c of this.market.activeCoins) {
+      const room = this.market.rooms[c.id]
+      if (!room) continue
+      const cursor = this.lastFeedIdByCoin.get(c.id)
+      const fresh: PublicFeedItemDto[] = []
+      for (const f of room.feed) {
+        if (f.id === cursor) break
+        fresh.push(serializeFeedItem(f, this.market.nowSec, serverTime))
+        if (fresh.length >= 12) break
+      }
+      if (room.feed[0]) this.lastFeedIdByCoin.set(c.id, room.feed[0].id)
+      if (fresh.length > 0) feedDeltaByCoin.set(c.id, fresh)
+    }
+
+    this.seq += 1
+    for (const ws of sockets) {
+      const att = this.getAttachment(ws)
+      const subId = att?.subscribedCoinId ?? null
+      const payload: MarketTickPayload = {
+        coins: coinSummaries,
+        activeEvent,
+        hanRiverQueue: this.market.hanRiverQueue
+      }
+      if (subId && this.market.rooms[subId]) {
+        const room = this.market.rooms[subId]
+        payload.subscribedCoinId = subId
+        payload.roomCandles = room.candles.slice(-2).map(serializeCandle)
+        const fresh = feedDeltaByCoin.get(subId)
+        if (fresh) payload.roomFeed = fresh
+        payload.roomLiquidations = room.liquidations
+          .slice(0, 6)
+          .map(l => serializeLiquidation(l, this.market.nowSec, serverTime))
+      }
+      this.send(ws, this.envelope('market.tick', payload, { seq: this.seq, serverTime }))
+    }
+
+    await this.ctx.storage.setAlarm(this.now() + HUB_TICK_MS)
+  }
+
+  async webSocketMessage(ws: ServerWebSocket, message: string | ArrayBuffer): Promise<void> {
+    const att = this.getAttachment(ws)
+    if (!att) {
+      ws.close(4401, 'Session required')
+      return
+    }
+
+    let rawText: string
+    if (typeof message === 'string') {
+      rawText = message
+    } else {
+      rawText = new TextDecoder().decode(message)
+    }
+
+    let parsed: Record<string, unknown>
+    try {
+      const data: unknown = JSON.parse(rawText)
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        this.sendError(ws, 'BAD_JSON', 'Invalid JSON envelope')
+        return
+      }
+      parsed = data as Record<string, unknown>
+    } catch {
+      this.sendError(ws, 'BAD_JSON', 'Invalid JSON envelope')
+      return
+    }
+
+    const type = typeof parsed.type === 'string' ? parsed.type : ''
+    const requestId = typeof parsed.requestId === 'string' ? parsed.requestId.slice(0, 64) : undefined
+    const payload =
+      parsed.payload && typeof parsed.payload === 'object' && !Array.isArray(parsed.payload)
+        ? (parsed.payload as Record<string, unknown>)
+        : {}
+
+    if (type === 'ping') {
+      const ts = typeof payload.ts === 'number' && Number.isFinite(payload.ts) ? payload.ts : undefined
+      this.send(ws, this.envelope('pong', ts !== undefined ? { ts } : {}, { requestId }))
+      return
+    }
+
+    if (type === 'room.subscribe') {
+      const coinId = typeof payload.coinId === 'string' ? payload.coinId.trim().toLowerCase() : ''
+      if (!COIN_ID_RE.test(coinId) || !this.market.rooms[coinId]) {
+        this.sendError(ws, 'INVALID_COIN', '존재하지 않는 종목입니다.', requestId)
+        return
+      }
+      att.subscribedCoinId = coinId
+      ws.serializeAttachment(att)
+      const chat = await queryRoomChatMessages(this.env.DB, att.userId, coinId, ROOM_CHAT_LIMIT)
+      const serverTime = this.now()
+      const snap = serializeRoomSnapshot(this.market, coinId, chat, serverTime)
+      if (!snap) {
+        this.sendError(ws, 'INVALID_COIN', '존재하지 않는 종목입니다.', requestId)
+        return
+      }
+      this.send(ws, this.envelope('room.snapshot', snap, { seq: this.seq, requestId, serverTime }))
+      return
+    }
+
+    if (type === 'room.unsubscribe') {
+      att.subscribedCoinId = null
+      ws.serializeAttachment(att)
+      return
+    }
+
+    if (type === 'chat.send') {
+      const coinId = typeof payload.coinId === 'string' ? payload.coinId.trim().toLowerCase() : ''
+      const room = COIN_ID_RE.test(coinId) ? this.market.rooms[coinId] : undefined
+      if (!room) {
+        this.sendError(ws, 'INVALID_COIN', '채팅을 보낼 수 없는 종목입니다.', requestId)
+        return
+      }
+      const senderSide = sanitizePublicSide(payload.senderSide)
+      if (senderSide === null) {
+        this.sendError(ws, 'INVALID_PAYLOAD', '잘못된 포지션 표기입니다.', requestId)
+        return
+      }
+      const check = validateChatMessage(payload.text)
+      if (!check.ok) {
+        this.sendError(ws, check.code, check.message, requestId)
+        return
+      }
+
+      const nowMs = this.now()
+      const lastAt = this.lastChatAtByUser.get(att.userId) ?? -Infinity
+      if (nowMs - lastAt < CHAT_COOLDOWN_MS) {
+        const waitSec = ((CHAT_COOLDOWN_MS - (nowMs - lastAt)) / 1000).toFixed(1)
+        this.sendError(ws, 'CHAT_COOLDOWN', `${waitSec}초 후 다시 전송할 수 있습니다.`, requestId)
+        return
+      }
+      this.lastChatAtByUser.set(att.userId, nowMs)
+
+      // Pure conversation channel: never modifies room.shillBoost or room.sellPressure.
+      const msgDto: ChatMessageDto = {
+        id: crypto.randomUUID(),
+        coinId,
+        season: room.roundNum,
+        senderId: att.publicId,
+        senderNickname: att.nickname,
+        ...(senderSide ? { senderSide } : {}),
+        text: check.text,
+        createdAt: nowMs
+      }
+
+      await this.env.DB.prepare(
+        `INSERT INTO chat_messages (id, coin_id, season, sender_id, sender_nickname, sender_side, text, created_at, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')`
+      )
+        .bind(
+          msgDto.id,
+          msgDto.coinId,
+          msgDto.season,
+          msgDto.senderId,
+          msgDto.senderNickname,
+          msgDto.senderSide ?? null,
+          msgDto.text,
+          msgDto.createdAt
+        )
+        .run()
+
+      this.seq += 1
+      const sockets = this.ctx.getWebSockets()
+      for (const peer of sockets) {
+        const peerAtt = this.getAttachment(peer)
+        if (!peerAtt || peerAtt.subscribedCoinId !== coinId) continue
+        await this.ensureModerationLoaded(peerAtt.userId)
+        const blocked = this.blockedByUser.get(peerAtt.userId)
+        if (blocked && (blocked.has(att.publicId) || blocked.has(att.userId))) {
+          continue
+        }
+        const reported = this.reportedByUser.get(peerAtt.userId)
+        if (reported && reported.has(msgDto.id)) {
+          continue
+        }
+        this.send(
+          peer,
+          this.envelope('chat.message', msgDto, {
+            seq: this.seq,
+            serverTime: nowMs,
+            ...(peer === ws && requestId ? { requestId } : {})
+          })
+        )
+      }
+      return
+    }
+
+    this.sendError(ws, 'UNKNOWN_TYPE', '지원하지 않는 메시지 유형입니다.', requestId)
+  }
+
+  async webSocketClose(ws: ServerWebSocket, code: number, reason: string): Promise<void> {
+    try {
+      ws.close(code, reason)
+    } catch {}
+    await this.cancelAlarmIfIdle()
+  }
+
+  async webSocketError(ws: ServerWebSocket): Promise<void> {
+    try {
+      ws.close(1011, 'Socket error')
+    } catch {}
+    await this.cancelAlarmIfIdle()
+  }
+}

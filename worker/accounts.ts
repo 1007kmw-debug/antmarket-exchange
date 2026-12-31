@@ -1,10 +1,23 @@
 import { NICKNAME_MAX_LEN } from '../src/leaderboard.ts'
 import type { CopyMode } from '../src/copy.ts'
 import type { D1Database } from './index.ts'
-import { REPORT_REASONS, type Account, type GuestSession, type PublicUser } from './contract.ts'
+import {
+  REPORT_REASONS,
+  type Account,
+  type ChatMessageDto,
+  type GuestSession,
+  type PublicSide,
+  type PublicUser
+} from './contract.ts'
 
 type Reply = (body: unknown, status?: number) => Response
-type User = PublicUser & { id: string; guestId: string; cash: number }
+export type AuthenticatedUser = PublicUser & { id: string; guestId: string; cash: number }
+export type HubSyncEvent =
+  | { type: 'block.add'; userId: string; blockedPublicId: string }
+  | { type: 'block.remove'; userId: string; blockedPublicId: string }
+  | { type: 'report.add'; userId: string; messageId: string }
+  | { type: 'profile.update'; userId: string; nickname: string }
+type User = AuthenticatedUser
 const COOKIE = 'antmarket_session'
 const TTL = 30 * 24 * 60 * 60
 const ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -106,7 +119,87 @@ function authenticated(db: D1Database, digest: string) {
     WHERE s.token_hash=? AND s.expires_at>?`).bind(digest, new Date().toISOString()).first<User>()
 }
 
-export async function accountRoute(req: Request, db: D1Database, mode: CopyMode, json: Reply) {
+export async function authenticateRequest(req: Request, db: D1Database): Promise<AuthenticatedUser | null> {
+  const token = readToken(req)
+  if (!token) return null
+  return authenticated(db, await hash(token))
+}
+
+export async function queryBlockedPublicIds(db: D1Database, userId: string): Promise<string[]> {
+  const res = await db.prepare(
+    `SELECT u.public_id AS publicId
+     FROM user_blocks b JOIN users u ON u.id = b.blocked_user_id
+     WHERE b.user_id = ?`
+  ).bind(userId).all<{ publicId: string }>()
+  return (res.results ?? []).map(r => r.publicId)
+}
+
+export async function queryReportedMessageIds(db: D1Database, userId: string): Promise<string[]> {
+  const res = await db.prepare(
+    `SELECT message_id AS messageId FROM chat_reports WHERE reporter_id = ?`
+  ).bind(userId).all<{ messageId: string }>()
+  return (res.results ?? []).map(r => r.messageId)
+}
+
+type ChatRow = {
+  id: string
+  coinId: string
+  season: number
+  senderId: string
+  senderNickname: string
+  senderSide: string | null
+  text: string
+  createdAt: number
+}
+
+export async function queryRoomChatMessages(
+  db: D1Database,
+  userId: string,
+  coinId: string,
+  limit = 50
+): Promise<ChatMessageDto[]> {
+  const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)))
+  const res = await db.prepare(
+    `SELECT m.id, m.coin_id AS coinId, m.season, m.sender_id AS senderId,
+            m.sender_nickname AS senderNickname, m.sender_side AS senderSide,
+            m.text, m.created_at AS createdAt
+     FROM chat_messages m
+     WHERE m.coin_id = ? AND m.status = 'active'
+       AND NOT EXISTS (
+         SELECT 1 FROM user_blocks b
+         JOIN users bu ON bu.id = b.blocked_user_id
+         WHERE b.user_id = ? AND (bu.public_id = m.sender_id OR bu.id = m.sender_id)
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM chat_reports r
+         WHERE r.reporter_id = ? AND r.message_id = m.id
+       )
+     ORDER BY m.created_at DESC, m.id DESC
+     LIMIT ?`
+  ).bind(coinId, userId, userId, safeLimit).all<ChatRow>()
+  return (res.results ?? []).reverse().map(row => {
+    const senderSide: PublicSide | undefined =
+      row.senderSide === 'long' || row.senderSide === 'short' ? row.senderSide : undefined
+    return {
+      id: row.id,
+      coinId: row.coinId,
+      season: Number(row.season),
+      senderId: row.senderId,
+      senderNickname: row.senderNickname,
+      ...(senderSide ? { senderSide } : {}),
+      text: row.text,
+      createdAt: Number(row.createdAt)
+    }
+  })
+}
+
+export async function accountRoute(
+  req: Request,
+  db: D1Database,
+  mode: CopyMode,
+  json: Reply,
+  onSync?: (event: HubSyncEvent) => Promise<void> | void
+) {
   const path = new URL(req.url).pathname
   const route = req.method + ' ' + path
   const block = /^\/api\/me\/blocks\/([a-zA-Z0-9_-]{1,128})$/.exec(path)
@@ -131,6 +224,7 @@ export async function accountRoute(req: Request, db: D1Database, mode: CopyMode,
     const name = nickname((await body(req))?.nickname)
     if (!name) return json({ error: '사용할 수 없는 닉네임입니다. 1~12자로 입력해 주세요.' }, 400)
     await db.prepare('UPDATE users SET nickname=?, updated_at=? WHERE id=?').bind(name, now, user.id).run()
+    await onSync?.({ type: 'profile.update', userId: user.id, nickname: name })
     return json(profile({ ...user, nickname: name }, mode))
   }
   if (route === 'GET /api/me/blocks') {
@@ -146,8 +240,10 @@ export async function accountRoute(req: Request, db: D1Database, mode: CopyMode,
     if (req.method === 'PUT') {
       await db.prepare(`INSERT INTO user_blocks (user_id, blocked_user_id, created_at)
         VALUES (?, ?, ?) ON CONFLICT(user_id, blocked_user_id) DO NOTHING`).bind(user.id, target.id, now).run()
+      await onSync?.({ type: 'block.add', userId: user.id, blockedPublicId: block[1] })
     } else {
       await db.prepare('DELETE FROM user_blocks WHERE user_id=? AND blocked_user_id=?').bind(user.id, target.id).run()
+      await onSync?.({ type: 'block.remove', userId: user.id, blockedPublicId: block[1] })
     }
     return json({ ok: true })
   }
@@ -166,5 +262,8 @@ export async function accountRoute(req: Request, db: D1Database, mode: CopyMode,
   const inserted = await db.prepare(`INSERT INTO chat_reports (id, message_id, reporter_id, reason, created_at)
     VALUES (?, ?, ?, ?, ?) ON CONFLICT(message_id, reporter_id) DO NOTHING RETURNING id`)
     .bind(crypto.randomUUID(), data.messageId, user.id, data.reason, now).first()
+  if (inserted) {
+    await onSync?.({ type: 'report.add', userId: user.id, messageId: data.messageId })
+  }
   return inserted ? json({ ok: true }, 201) : json({ error: 'Already reported' }, 409)
 }

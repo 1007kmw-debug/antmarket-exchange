@@ -17,5 +17,19 @@
       "database_id": "d6b977bb-f7a0-421d-993d-570ff08eaf4f",
       "migrations_dir": "migrations"
     }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "MARKET_HUB",
+        "class_name": "MarketHub"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["MarketHub"]
+    }
   ]
 }

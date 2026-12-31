@@ -5,8 +5,23 @@ import {
   type SubmitTraderResponse,
   type TraderEntry
 } from '../src/leaderboard.ts'
-import { accountRoute, disallowedText } from './accounts.ts'
+import { COIN_BY_ID } from '../src/coins.ts'
+import {
+  accountRoute,
+  authenticateRequest,
+  disallowedText,
+  queryRoomChatMessages,
+  type HubSyncEvent
+} from './accounts.ts'
 import type { CopyMode } from '../src/copy.ts'
+import {
+  HUB_INSTANCE_NAME,
+  MarketHub,
+  ROOM_CHAT_LIMIT,
+  type DurableObjectNamespace
+} from './marketHub.ts'
+
+export { MarketHub }
 
 interface D1Result<T = Record<string, unknown>> {
   results: T[]
@@ -33,6 +48,7 @@ interface Env {
   DB: D1Database
   ASSETS: AssetsFetcher
   COPY_MODE?: CopyMode
+  MARKET_HUB?: DurableObjectNamespace
 }
 
 type TraderRow = {
@@ -211,13 +227,62 @@ export default {
       return json({ ok: true, copyMode, serverTime: Date.now() })
     }
 
+    if (url.pathname === '/api/ws' && request.method === 'GET') {
+      const origin = request.headers.get('origin')
+      if (origin && origin !== url.origin) return json({ error: 'Invalid origin' }, 403)
+      const user = await authenticateRequest(request, env.DB)
+      if (!user) return json({ error: 'Session required' }, 401)
+      if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
+        return json({ error: 'Upgrade required' }, 426)
+      }
+      if (!env.MARKET_HUB) return json({ error: 'MarketHub unavailable' }, 503)
+      const hub = env.MARKET_HUB.get(env.MARKET_HUB.idFromName(HUB_INSTANCE_NAME))
+      const headers = new Headers()
+      headers.set('upgrade', 'websocket')
+      headers.set('x-antmarket-user-id', user.id)
+      headers.set('x-antmarket-public-id', user.publicId)
+      headers.set('x-antmarket-nickname', encodeURIComponent(user.nickname))
+      headers.set('x-antmarket-copy-mode', copyMode)
+      return hub.fetch(new Request('https://market-hub/ws', { method: 'GET', headers }))
+    }
+
+    const chatMatch = /^\/api\/chat\/([a-zA-Z0-9_-]{1,32})$/.exec(url.pathname)
+    if (chatMatch && request.method === 'GET') {
+      try {
+        const user = await authenticateRequest(request, env.DB)
+        if (!user) return json({ error: 'Session required' }, 401)
+        const coinId = chatMatch[1].toLowerCase()
+        if (!COIN_BY_ID[coinId]) return json({ error: 'Coin not found' }, 404)
+        const messages = await queryRoomChatMessages(env.DB, user.id, coinId, ROOM_CHAT_LIMIT)
+        return json({ coinId, messages })
+      } catch (error) {
+        console.error('Chat fetch failed', error instanceof Error ? error.name : 'Unknown')
+        return json({ error: 'Database error' }, 500)
+      }
+    }
+
     if (request.method !== 'GET') {
       const origin = request.headers.get('origin')
       if (origin && origin !== url.origin) return json({ error: 'Invalid origin' }, 403)
       if (!checkRateLimit(request, 'account')) return json({ error: 'Too many requests' }, 429)
     }
+
+    const notifyHub = async (event: HubSyncEvent) => {
+      if (!env.MARKET_HUB) return
+      try {
+        const hub = env.MARKET_HUB.get(env.MARKET_HUB.idFromName(HUB_INSTANCE_NAME))
+        await hub.fetch('https://market-hub/internal/sync', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(event)
+        })
+      } catch {
+        // Non-fatal: D1 remains the source of truth on reconnect.
+      }
+    }
+
     try {
-      return await accountRoute(request, env.DB, copyMode, json)
+      return await accountRoute(request, env.DB, copyMode, json, notifyHub)
     } catch (error) {
       console.error('Account request failed', error instanceof Error ? error.name : 'Unknown')
       return json({ error: 'Database error' }, 500)
