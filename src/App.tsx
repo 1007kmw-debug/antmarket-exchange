@@ -36,6 +36,7 @@ import type { ChartTheme } from './ChartCanvas'
 import { type TimeframeSec } from './chartTimeframe'
 import { getRoomLivePrice } from './chartUtils'
 import { LivePlayback } from './livePlayback'
+import type { MarketBalanceInput } from './marketSummary'
 import {
   ApiError,
   blockUser,
@@ -1373,11 +1374,45 @@ export function App() {
     }
     return coin.basePrice * rm.mult
   }
-  const equity = isServerMode && serverWallet
-    ? calcServerTotalEquity(serverWallet, serverPositions, activeDisplayMark).totalEquity
-    : calcTotalEquity(m)
+  const serverEquitySummary =
+    isServerMode && serverWallet
+      ? calcServerTotalEquity(serverWallet, serverPositions, activeDisplayMark)
+      : null
+  const equity = serverEquitySummary ? serverEquitySummary.totalEquity : calcTotalEquity(m)
+  const marketBalance: MarketBalanceInput =
+    isServerMode && serverWallet && serverEquitySummary
+      ? {
+          cashBeans: serverWallet.cashBeans,
+          activeMarginBeans: serverPositions.reduce((sum, p) => sum + p.marginBeans, 0),
+          openPositionCount: serverPositions.length,
+          unrealizedPnl: serverEquitySummary.unrealizedPnl,
+          winCount: serverWallet.winCount,
+          lossCount: serverWallet.lossCount
+        }
+      : (() => {
+          const openEntries = Object.entries(m.player.positions)
+          let activeMarginBeans = 0
+          let openPositionCount = 0
+          let unrealizedPnl = 0
+          for (const [coinId, pos] of openEntries) {
+            if (!pos) continue
+            openPositionCount += 1
+            activeMarginBeans += pos.stake
+            const rm = m.rooms[coinId]
+            if (rm) {
+              unrealizedPnl += calcPositionValue(pos, rm.mult) - pos.stake
+            }
+          }
+          return {
+            cashBeans: m.player.cash,
+            activeMarginBeans,
+            openPositionCount,
+            unrealizedPnl,
+            winCount: m.player.wins,
+            lossCount: m.player.losses
+          }
+        })()
   const title = playerTitle(m.player, equity)
-  const latestTicker = m.globalTicker[0]
   const isServerBankrupt =
     isServerMode && !!serverWallet && serverPositions.length === 0 && serverWallet.cashBeans < 10_000
   const isOfflineBankrupt = !isServerMode && isBankrupt(m)
@@ -2163,23 +2198,6 @@ export function App() {
         </>
       )}
 
-      {/* Global Live Ticker or Active Theme Event (lobby only) */}
-      {!selectedCoin && (m.activeEvent ? (
-        <div className="global-event-bar">
-          <span className="global-event-text">
-            ⚡ {m.activeEvent.title} · {m.activeEvent.effectLabel}
-          </span>
-          <span className="global-event-timer tabular">
-            {Math.max(0, Math.ceil(m.activeEvent.endsAt - m.nowSec))}s
-          </span>
-        </div>
-      ) : latestTicker ? (
-        <div className="news-ticker">
-          <span className="ticker-dot" />
-          <span className={`ticker-text tone-${latestTicker.tone}`}>{latestTicker.text}</span>
-        </div>
-      ) : null)}
-
       {/* Toast */}
       {toast && (
         <div className="app-toast" role="status" aria-live="polite">
@@ -2557,7 +2575,7 @@ export function App() {
             <MarketTab
               m={m}
               equity={equity}
-              title={title}
+              balance={marketBalance}
               favorites={favorites}
               missionState={missionState}
               toggleFavorite={toggleFavorite}
@@ -2567,6 +2585,7 @@ export function App() {
               sort={sort}
               setSort={setSort}
               onMissions={() => setMissionSheetOpen(true)}
+              onOpenPortfolio={() => setTab('portfolio')}
             />
           )}
 

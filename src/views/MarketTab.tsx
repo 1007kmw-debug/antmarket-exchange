@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { COIN_BY_ID } from '../coins'
 import {
   COUNTDOWN_SEC,
@@ -10,11 +10,40 @@ import {
 import { CURRENCY_UNIT, formatBean, formatPriceBean, formatSignedPercent } from '../currency'
 import { formatChartTime, getRoomLivePrice } from '../chartUtils'
 import { DAILY_MISSIONS, countClaimableMissions, type DailyMissionState } from '../missions'
+import {
+  computeBalanceSummary,
+  formatConciseNoticeText,
+  formatNoticeDirectionLabel,
+  resolveNoticeDirection,
+  type MarketBalanceInput
+} from '../marketSummary'
 import { LockIcon, MissionIcon, StarIcon } from '../Icons'
 import { formatSignedBean } from '../uiFormat'
 
 export type MarketSubTab = 'active' | 'graveyard' | 'upcoming'
 export type SortMode = 'all' | 'fav' | 'hot' | 'risk' | 'holding'
+
+function SparkleIcon() {
+  return (
+    <svg width={13} height={13} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M8 1.2L9.55 6.45L14.8 8L9.55 9.55L8 14.8L6.45 9.55L1.2 8L6.45 6.45L8 1.2Z" />
+    </svg>
+  )
+}
+
+function ExpandChevronIcon() {
+  return (
+    <svg width={13} height={13} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M4 6L8 10L12 6"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
 
 function MiniSparkline({ data, phase }: { data: number[]; phase: string }) {
   const pts = data.length >= 2 ? data : [1, 1]
@@ -42,7 +71,7 @@ function MiniSparkline({ data, phase }: { data: number[]; phase: string }) {
 type Props = {
   m: MarketState
   equity: number
-  title: string
+  balance: MarketBalanceInput
   favorites: string[]
   missionState: DailyMissionState
   toggleFavorite: (coinId: string) => void
@@ -52,12 +81,13 @@ type Props = {
   sort: SortMode
   setSort: (sort: SortMode) => void
   onMissions: () => void
+  onOpenPortfolio: () => void
 }
 
 export function MarketTab({
   m,
   equity,
-  title,
+  balance,
   favorites,
   missionState,
   toggleFavorite,
@@ -66,10 +96,17 @@ export function MarketTab({
   setMarketSubTab,
   sort,
   setSort,
-  onMissions
+  onMissions,
+  onOpenPortfolio
 }: Props) {
+  const [noticeOpen, setNoticeOpen] = useState(false)
   const totalPnl = equity - INITIAL_SEED
   const totalPnlPct = (totalPnl / INITIAL_SEED) * 100
+  const summary = computeBalanceSummary(balance)
+  const activeEvent = m.activeEvent
+  const noticeDir = resolveNoticeDirection(activeEvent)
+  const conciseNotice = formatConciseNoticeText(activeEvent)
+  const noticeLeftSec = activeEvent ? Math.max(0, Math.ceil(activeEvent.endsAt - m.nowSec)) : 0
   const filteredCoins = useMemo(() => {
     const arr = [...m.activeCoins]
     if (sort === 'fav') {
@@ -88,9 +125,78 @@ export function MarketTab({
 
   return (
     <>
+      <section className={`realtime-notice-card${noticeOpen ? ' expanded' : ''}`} aria-label="실시간 공지">
+        <button
+          type="button"
+          className="realtime-notice-trigger"
+          aria-expanded={noticeOpen}
+          onClick={() => setNoticeOpen(v => !v)}
+        >
+          <span className="realtime-notice-lead">
+            <SparkleIcon />
+            <span>실시간 공지</span>
+          </span>
+          <span className="realtime-notice-main">
+            <span className="realtime-notice-text">{conciseNotice}</span>
+            {noticeDir === 'up' ? (
+              <span className="realtime-notice-dir up" aria-label="상승 우세">▲</span>
+            ) : noticeDir === 'down' ? (
+              <span className="realtime-notice-dir down" aria-label="하락 우세">▼</span>
+            ) : (
+              <span className="realtime-notice-dot" aria-hidden="true" />
+            )}
+          </span>
+          <span className="realtime-notice-right">
+            {activeEvent && (
+              <span className="realtime-notice-timer tabular">{noticeLeftSec}s</span>
+            )}
+            <span className={`realtime-notice-chevron${noticeOpen ? ' open' : ''}`}>
+              <ExpandChevronIcon />
+            </span>
+          </span>
+        </button>
+        <div className={`realtime-notice-expand${noticeOpen ? ' open' : ''}`} aria-hidden={!noticeOpen}>
+          <div className="realtime-notice-expand-inner">
+            <div className="realtime-notice-detail">
+              {activeEvent ? (
+                <>
+                  <strong className="realtime-notice-title">{activeEvent.title}</strong>
+                  <p className="realtime-notice-desc">{activeEvent.effectLabel}</p>
+                  <div className="realtime-notice-meta tabular">
+                    <span className="realtime-notice-chip">영향 테마 · {activeEvent.themeLabel}</span>
+                    <span className={`realtime-notice-chip tone-${noticeDir}`}>
+                      {formatNoticeDirectionLabel(noticeDir)}
+                    </span>
+                    <span className="realtime-notice-chip">남은 시간 {noticeLeftSec}초</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <strong className="realtime-notice-title">시장 정상 거래 중</strong>
+                  <p className="realtime-notice-desc">
+                    현재 진행 중인 특별 공지가 없습니다. 전 종목 정상 변동성으로 거래 중입니다.
+                  </p>
+                  <div className="realtime-notice-meta">
+                    <span className="realtime-notice-chip">영향 테마 · 전 종목</span>
+                    <span className="realtime-notice-chip">상태 · 정상 거래</span>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
       <div className="equity-card">
         <div className="equity-top">
           <span>총 보유자산</span>
+          <button
+            type="button"
+            className="equity-portfolio-link"
+            onClick={onOpenPortfolio}
+          >
+            내 콩 ›
+          </button>
         </div>
         <div className="equity-main">
           <span className="equity-value tabular">{formatBean(equity)}</span>
@@ -98,10 +204,43 @@ export function MarketTab({
             {formatSignedPercent(totalPnlPct)}
           </span>
         </div>
-        <div className="equity-sub tabular">
-          <span>가용 {formatBean(m.player.cash)}</span>
-          <span>이탈 {m.player.betrayals}회</span>
-          <span>{title}</span>
+        <div className="equity-alloc-track" aria-label="자산 운용 비중">
+          {summary.hasOpenPositions && (
+            <>
+              {summary.availablePct > 0 && (
+                <span
+                  className="equity-alloc-seg avail"
+                  style={{ width: `${summary.availablePct.toFixed(1)}%` }}
+                />
+              )}
+              {summary.activePct > 0 && (
+                <span
+                  className="equity-alloc-seg active"
+                  style={{ width: `${summary.activePct.toFixed(1)}%` }}
+                />
+              )}
+            </>
+          )}
+        </div>
+        <div className="equity-inset-grid tabular">
+          <div className="equity-inset-cell">
+            <span className="equity-inset-label">주문 가능</span>
+            <strong className="equity-inset-value">{summary.availableText}</strong>
+          </div>
+          <div className="equity-inset-cell">
+            <span className="equity-inset-label">운용 중</span>
+            <strong className="equity-inset-value">{summary.activeMarginText}</strong>
+            {summary.openCount > 0 && (
+              <span className={`equity-inset-sub ${summary.unrealizedPnlTone}`}>
+                {summary.unrealizedPnlText}
+              </span>
+            )}
+          </div>
+          <div className="equity-inset-cell">
+            <span className="equity-inset-label">승률</span>
+            <strong className="equity-inset-value">{summary.winRateText}</strong>
+            <span className="equity-inset-sub">{summary.recordText}</span>
+          </div>
         </div>
       </div>
 

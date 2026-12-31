@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import {
+  computeBalanceSummary,
+  formatConciseNoticeText,
+  formatNoticeDirectionLabel,
+  resolveNoticeDirection
+} from '../src/marketSummary.ts'
+
+test('computeBalanceSummary handles zero games and no open positions', () => {
+  const s = computeBalanceSummary({
+    cashBeans: 1_000_000,
+    activeMarginBeans: 0,
+    openPositionCount: 0,
+    unrealizedPnl: 0,
+    winCount: 0,
+    lossCount: 0
+  })
+
+  assert.equal(s.hasOpenPositions, false)
+  assert.equal(s.availablePct, 0)
+  assert.equal(s.activePct, 0)
+  assert.equal(s.availableText, '1,000,000콩')
+  assert.equal(s.activeMarginText, '0콩')
+  assert.equal(s.unrealizedPnlTone, 'flat')
+  assert.equal(s.unrealizedPnlText, '0콩')
+  assert.equal(s.winRateText, '—')
+  assert.equal(s.recordText, '0전')
+})
+
+test('computeBalanceSummary calculates allocation ratios, win rate, and unrealized PnL', () => {
+  const profit = computeBalanceSummary({
+    cashBeans: 750_000,
+    activeMarginBeans: 250_000,
+    openPositionCount: 2,
+    unrealizedPnl: 12_400,
+    winCount: 3,
+    lossCount: 2
+  })
+
+  assert.equal(profit.hasOpenPositions, true)
+  assert.equal(profit.availablePct, 75)
+  assert.equal(profit.activePct, 25)
+  assert.equal(profit.availableText, '750,000콩')
+  assert.equal(profit.activeMarginText, '250,000콩')
+  assert.equal(profit.unrealizedPnlTone, 'up')
+  assert.equal(profit.unrealizedPnlText, '+12,400콩')
+  assert.equal(profit.winRateText, '60%')
+  assert.equal(profit.recordText, '3승 2패')
+
+  const loss = computeBalanceSummary({
+    cashBeans: 200_000,
+    activeMarginBeans: 300_000,
+    openPositionCount: 1,
+    unrealizedPnl: -8_200,
+    winCount: 1,
+    lossCount: 2
+  })
+
+  assert.equal(loss.unrealizedPnlTone, 'down')
+  assert.equal(loss.unrealizedPnlText, '-8,200콩')
+  assert.equal(loss.winRateText, '33%')
+  assert.equal(loss.recordText, '1승 2패')
+})
+
+test('resolveNoticeDirection respects driftBias and falls back for LIVE server driftBias 0', () => {
+  assert.equal(resolveNoticeDirection(null), 'neutral')
+  assert.equal(
+    resolveNoticeDirection({
+      id: 'custom_up',
+      title: '테스트',
+      effectLabel: '혼조',
+      driftBias: 0.004
+    }),
+    'up'
+  )
+  assert.equal(
+    resolveNoticeDirection({
+      id: 'custom_down',
+      title: '테스트',
+      effectLabel: '혼조',
+      driftBias: -0.003
+    }),
+    'down'
+  )
+  assert.equal(
+    resolveNoticeDirection({
+      id: 'office_lunch',
+      title: '점심시간 10분 연장 소식',
+      effectLabel: '직장인 테마 상승 우세',
+      driftBias: 0
+    }),
+    'up'
+  )
+  assert.equal(
+    resolveNoticeDirection({
+      id: 'food_snack',
+      title: '오후 간식 타임 개시',
+      effectLabel: '식음료 테마 상승 우세',
+      driftBias: 0
+    }),
+    'up'
+  )
+  assert.equal(
+    resolveNoticeDirection({
+      id: 'commute_rain',
+      title: '갑작스런 소나기 예보',
+      effectLabel: '일상·통근 변동성 확대',
+      driftBias: 0
+    }),
+    'down'
+  )
+  assert.equal(
+    resolveNoticeDirection({
+      id: 'market_vol',
+      title: '단기 수급 쏠림 경보',
+      effectLabel: '전 종목 변동성 확대',
+      driftBias: 0
+    }),
+    'neutral'
+  )
+
+  assert.equal(formatNoticeDirectionLabel('up'), '상승 우세')
+  assert.equal(formatNoticeDirectionLabel('down'), '하락 우세')
+  assert.equal(formatNoticeDirectionLabel('neutral'), '변동성 주의')
+})
+
+test('formatConciseNoticeText trims verbose suffixes and handles missing events', () => {
+  assert.equal(formatConciseNoticeText(null), '시장 정상 거래 중')
+  assert.equal(formatConciseNoticeText({ title: '   ' }), '시장 정상 거래 중')
+  assert.equal(formatConciseNoticeText({ title: '점심시간 10분 연장 소식' }), '점심시간 10분 연장')
+  assert.equal(formatConciseNoticeText({ title: '오후 간식 타임 개시' }), '오후 간식 타임')
+  assert.equal(formatConciseNoticeText({ title: '갑작스런 소나기 예보' }), '갑작스런 소나기')
+  assert.equal(formatConciseNoticeText({ title: '단기 수급 쏠림 경보' }), '단기 수급 쏠림')
+  assert.equal(formatConciseNoticeText({ title: '소식' }), '소식')
+})
+
+test('marketSummary and MarketTab contain zero banned or Toss-signature expressions', () => {
+  const files = [
+    new URL('../src/marketSummary.ts', import.meta.url),
+    new URL('../src/views/MarketTab.tsx', import.meta.url)
+  ]
+  const bannedPatterns = [
+    /KRW/i,
+    /배팅/u,
+    /한강/u,
+    /폐지\s*줍기/u,
+    /러그풀/u,
+    /먹튀/u,
+    /구매하기/u,
+    /판매하기/u,
+    /내\s*주식/u,
+    /조건\s*주문/u,
+    /주식\s*모으기/u,
+    /주주/u,
+    /지난\s*정규장보다/u,
+    /\d[\d,.]*\s*원(?![가-힣])/u
+  ]
+
+  for (const file of files) {
+    const content = readFileSync(file, 'utf8')
+    const strings = content.match(/'[^']*'|`[^`]*`|>[^{}<]+</g) ?? []
+    for (const piece of strings) {
+      const textOnly = piece.replaceAll('price-krw', '')
+      for (const re of bannedPatterns) {
+        assert.equal(re.test(textOnly), false, `${file.pathname} matched ${re} in ${piece}`)
+      }
+    }
+  }
+})
