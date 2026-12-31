@@ -22,6 +22,7 @@ import { COPY, type BotReactionKind, type GlobalEventTemplate } from './copy.ts'
 
 import { calcLeveragedPnl, calcLiquidationPrice, crossesLiquidation, isLeverage, type Leverage } from './leverage.ts'
 import { startWave as startBaseWave, updateRatios, waveInterval, waveLogReturn, type MarketWave } from './marketEvents.ts'
+import type { PublicAlert } from '../worker/contract.ts'
 
 export { LEVERAGE_OPTIONS, DEFAULT_LEVERAGE, calcLiquidationPrice, calcLeveragedPnl, previewPosition, type Leverage } from './leverage.ts'
 export type { MarketWave } from './marketEvents.ts'
@@ -163,6 +164,7 @@ export type FeedItem = {
   senderBadge?: string
   senderSide?: TradeSide
   isSelf?: boolean
+  alert?: PublicAlert
 }
 
 export type TradeLogItem = {

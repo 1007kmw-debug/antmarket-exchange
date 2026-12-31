@@ -1,4 +1,13 @@
+import { useEffect, useRef, useState } from 'react'
 import { type ChatMessageDto } from '../api'
+import {
+  LIVE_ALERT_HOLD_MS,
+  createLiveTickerState,
+  seedHistoricalAlerts,
+  selectLiveTickerView,
+  syncLiveTickerPin,
+  type LiveTickerPin
+} from '../alertFeed'
 import { type CoinDef } from '../coins'
 import { COPY } from '../copy'
 import { type Position, type RoomState } from '../engine'
@@ -43,6 +52,52 @@ export function ChartTab({
   serverOffsetMs = 0,
   onShowTalk
 }: Props) {
+  const tickerStateRef = useRef(createLiveTickerState())
+  const prevCoinIdRef = useRef<string | null>(null)
+  const [tickerPin, setTickerPin] = useState<LiveTickerPin | null>(null)
+
+  useEffect(() => {
+    if (isSelectedDelisted) return
+    const state = tickerStateRef.current
+    if (prevCoinIdRef.current !== selectedCoin.id) {
+      prevCoinIdRef.current = selectedCoin.id
+      state.pin = null
+      state.seenIds.clear()
+      seedHistoricalAlerts(state, selectedRoom.feed, nowSec, LIVE_ALERT_HOLD_MS)
+    }
+    const nextPin = syncLiveTickerPin(state, selectedRoom.feed, Date.now(), LIVE_ALERT_HOLD_MS)
+    setTickerPin(prev => {
+      if (!prev && !nextPin) return prev
+      if (prev && nextPin && prev.id === nextPin.id && prev.expiresAtMs === nextPin.expiresAtMs) {
+        return prev
+      }
+      return nextPin ? { ...nextPin } : null
+    })
+  }, [selectedCoin.id, selectedRoom.feed, isSelectedDelisted, nowSec])
+
+  useEffect(() => {
+    if (!tickerPin || isSelectedDelisted) return
+    const remainingMs = Math.max(16, tickerPin.expiresAtMs - Date.now())
+    const timerId = window.setTimeout(() => {
+      if (tickerStateRef.current.pin?.id === tickerPin.id) {
+        tickerStateRef.current.pin = null
+      }
+      setTickerPin(prev => (prev?.id === tickerPin.id ? null : prev))
+    }, remainingMs)
+    return () => window.clearTimeout(timerId)
+  }, [tickerPin, isSelectedDelisted])
+
+  const nowMs = Date.now()
+  const tickerView = selectLiveTickerView({
+    state: { pin: tickerPin, seenIds: tickerStateRef.current.seenIds },
+    feed: selectedRoom.feed,
+    latestChat,
+    latestChatReported,
+    nowSec,
+    serverOffsetMs,
+    nowMs
+  })
+
   return (
     isSelectedDelisted ? (
       <div className="chart-tab-stack delisted-stack">
@@ -143,6 +198,44 @@ export function ChartTab({
       </div>
     ) : (
       <div className="chart-tab-stack">
+        {/* Compact Top LIVE Alert Ticker Bar */}
+        <button
+          type="button"
+          className={`live-ticker-bar tabular${tickerView.tone !== 'neutral' ? ` alert-${tickerView.tone}` : ''}${tickerView.isPinned && tickerView.highlight ? ' is-flash' : ''}`}
+          onClick={onShowTalk}
+        >
+          {tickerView.isPinned && tickerView.highlight && tickerView.id && (
+            <span
+              key={tickerView.id}
+              className={`live-ticker-flash tone-${tickerView.tone}`}
+              aria-hidden="true"
+            />
+          )}
+          <span className={`live-pill compact${wsMode === 'local' ? ' is-local' : ''}`}>
+            <span className="live-dot" />
+            {wsMode === 'live' ? 'LIVE' : '로컬'}
+          </span>
+          {tickerView.badge && (
+            <span className={`alert-badge compact tone-${tickerView.tone}`}>
+              {tickerView.badge}
+            </span>
+          )}
+          {tickerView.kind === 'bot' ? (
+            <span className="chat-preview-text with-ai">
+              <span className="chat-preview-sender">{tickerView.sender || '개미'}</span>
+              <span className="chat-ai-badge compact" aria-label="AI 봇">
+                AI
+              </span>
+              <span className="chat-preview-msg">{tickerView.text}</span>
+            </span>
+          ) : (
+            <span className={`chat-preview-text${tickerView.tone !== 'neutral' ? ` ticker-tone-${tickerView.tone}` : ''}`}>
+              {tickerView.text}
+            </span>
+          )}
+          <span className="chat-preview-arrow">›</span>
+        </button>
+
         {/* Top Timeframe Pills */}
         <div className="chart-tf-pills" role="tablist" aria-label="차트 봉 주기">
           {TIMEFRAMES.map(tf => (
@@ -187,51 +280,6 @@ export function ChartTab({
                 <div className="tug-long" style={{ width: `${longPct}%` }} />
               </div>
             </div>
-          )
-        })()}
-
-        {/* 1-Line Latest 한줄톡 Preview */}
-        {(() => {
-          const latestMsg = selectedRoom.feed[0]
-          const latestChatLocalSec = latestChat
-            ? nowSec + (latestChat.createdAt - (Date.now() + serverOffsetMs)) / 1000
-            : -Infinity
-          const useHumanChat = !!latestChat && (!latestMsg || latestChatLocalSec >= latestMsg.at)
-          const isBotPreview = !useHumanChat && !!latestMsg && latestMsg.kind === 'shill' && !latestMsg.isSelf
-
-          return (
-            <button
-              type="button"
-              className="chat-preview-strip"
-              onClick={onShowTalk}
-            >
-              <span className={`live-pill compact${wsMode === 'local' ? ' is-local' : ''}`}>
-                <span className="live-dot" />
-                {wsMode === 'live' ? 'LIVE' : '로컬'}
-              </span>
-              {isBotPreview && latestMsg ? (
-                <span className="chat-preview-text with-ai">
-                  <span className="chat-preview-sender">{latestMsg.sender || '개미'}</span>
-                  <span className="chat-ai-badge compact" aria-label="AI 봇">
-                    AI
-                  </span>
-                  <span className="chat-preview-msg">{latestMsg.text}</span>
-                </span>
-              ) : (
-                <span className="chat-preview-text">
-                  {useHumanChat && latestChat
-                    ? latestChatReported
-                      ? '신고 접수된 메시지입니다'
-                      : `${latestChat.senderNickname || '개미'}: ${latestChat.text}`
-                    : latestMsg
-                      ? latestMsg.kind === 'shill'
-                        ? `${latestMsg.sender || '개미'}: ${latestMsg.text}`
-                        : latestMsg.text
-                      : '한줄톡에서 의견을 나눠보세요'}
-                </span>
-              )}
-              <span className="chat-preview-arrow">›</span>
-            </button>
           )
         })()}
       </div>

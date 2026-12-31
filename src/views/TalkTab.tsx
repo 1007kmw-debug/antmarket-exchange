@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { type ChatMessageDto } from '../api'
+import {
+  filterTalkFeed,
+  formatAlertDisplayText,
+  getAlertBadgeMeta,
+  isTraderAlert,
+  shouldShowAiBadge
+} from '../alertFeed'
 import { type CoinDef } from '../coins'
 import { type FeedItem, type Position, type RoomState, type TradeSide } from '../engine'
 import { formatChatTimeHHMM } from '../marketSync'
@@ -73,9 +80,7 @@ export function TalkTab({
         chat
       }))
 
-    const rawFeed = talkFilter === 'chat'
-      ? selectedRoom.feed.filter(i => i.kind === 'shill')
-      : selectedRoom.feed
+    const rawFeed = filterTalkFeed(selectedRoom.feed, talkFilter)
     const feedItems: TimelineItem[] = rawFeed.map(item => ({
       type: 'feed',
       id: `feed:${item.id}`,
@@ -218,8 +223,25 @@ export function TalkTab({
       }
 
       const item = entry.item
+      if (isTraderAlert(item)) {
+        const meta = getAlertBadgeMeta(item.alert)
+        const alertText = formatAlertDisplayText(item)
+        const snap = clockSnapshotRef.current
+        const approxUnixMs = snap.wallMs + serverOffsetMs + (item.at - snap.nowSec) * 1000
+        const alertTimeStr = formatChatTimeHHMM(approxUnixMs)
+        return (
+          <div key={entry.id} className="feed-alert-row">
+            <div className={`feed-alert-card tone-${meta.tone}`}>
+              <span className={`alert-badge tone-${meta.tone}`}>{meta.badge}</span>
+              <span className="feed-alert-text tabular">{alertText}</span>
+              {alertTimeStr && <span className="chat-time tabular">{alertTimeStr}</span>}
+            </div>
+          </div>
+        )
+      }
+
       if (item.kind === 'shill') {
-        const isBot = !item.isSelf
+        const isBot = shouldShowAiBadge(item)
         const sideClass = item.senderSide ? ` side-${item.senderSide}` : ''
         const sideLabel = item.senderSide === 'long' ? '롱' : item.senderSide === 'short' ? '공매도' : null
         const mentionToken =
