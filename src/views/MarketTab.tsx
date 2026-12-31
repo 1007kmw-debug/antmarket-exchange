@@ -33,7 +33,7 @@ function MiniSparkline({ data, phase }: { data: number[]; phase: string }) {
   const last = pts[pts.length - 1]
   const color = phase === 'rugged' ? '#3182f6' : last >= 5 ? '#f5b83d' : last >= 1 ? '#f04452' : '#3182f6'
   return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+    <svg width={44} height={20} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
       <path d={d} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
@@ -99,7 +99,7 @@ export function MarketTab({
           </span>
         </div>
         <div className="equity-sub tabular">
-          <span>보유 {formatBean(m.player.cash)}</span>
+          <span>가용 {formatBean(m.player.cash)}</span>
           <span>이탈 {m.player.betrayals}회</span>
           <span>{title}</span>
         </div>
@@ -251,7 +251,10 @@ export function MarketTab({
                       </div>
                       <div className="coin-names">
                         <div className="coin-name">
-                          {coin.name}
+                          <span className="coin-name-text">{coin.name}</span>
+                          <span className="season-ver-badge tabular" aria-label={`시즌 ${room.roundNum}`}>
+                            {room.roundNum}.0
+                          </span>
                           {pos && (
                             <span className={`hold-dot ${pos.side}`}>
                               {pos.side === 'long' ? '롱' : '공매도'} {pos.leverage}배{' '}
@@ -260,7 +263,7 @@ export function MarketTab({
                           )}
                         </div>
                         <div className="coin-sub">
-                          {coin.ticker} · S{room.roundNum} · {coin.riskLabel}
+                          {coin.ticker} · {coin.riskLabel}
                           {isEventMatch && <span className="theme-event-tag">⚡테마</span>}
                         </div>
                       </div>
@@ -325,11 +328,14 @@ export function MarketTab({
               return (
                 <div key={`${g.coinId}-${g.season}-${idx}`} className="graveyard-card tabular">
                   <div className="graveyard-head">
-                    <strong>
-                      {def?.emoji ?? '·'} {g.name}{' '}
-                      <span className="muted-text">{g.ticker}</span>
+                    <strong className="graveyard-title">
+                      <span>{def?.emoji ?? '·'}</span>
+                      <span>{g.name}</span>
+                      <span className="season-ver-badge tabular" aria-label={`시즌 ${g.season}`}>
+                        {g.season}.0
+                      </span>
+                      <span className="muted-text graveyard-ticker">{g.ticker}</span>
                     </strong>
-                    <span className="season-chip">시즌 {g.season}</span>
                   </div>
                   <div className="graveyard-metrics">
                     <div>

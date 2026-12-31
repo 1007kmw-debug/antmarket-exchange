@@ -1111,10 +1111,12 @@ export function App() {
               >
                 <span className="hero-emoji">{selectedCoin.emoji}</span>
                 <strong className="hero-name">{selectedCoin.name}</strong>
+                <span className="season-ver-badge tabular" aria-label={`시즌 ${selectedRoom.roundNum}`}>
+                  {selectedRoom.roundNum}.0
+                </span>
                 <span className="hero-ticker">{selectedCoin.ticker}</span>
                 <ChevronDownIcon size={13} />
               </button>
-              <span className="hero-season">시즌 {selectedRoom.roundNum}</span>
               <span className={`hero-risk risk-${selectedCoin.risk}`}>{selectedCoin.riskLabel}</span>
               <button
                 type="button"

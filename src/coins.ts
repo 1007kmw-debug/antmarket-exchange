@@ -115,7 +115,7 @@ export const COINS: CoinDef[] = [
   {
     id: 'tang',
     ticker: 'TANG',
-    name: '탕후루2.0',
+    name: '탕후루',
     tag: '고위험 · 단타전용',
     badgeColor: '#ec4899',
     emoji: '🍓',

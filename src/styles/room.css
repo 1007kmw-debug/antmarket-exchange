@@ -42,12 +42,8 @@
   border-radius: 5px;
   background: var(--pill);
   color: var(--muted);
-}
-
-.hero-season {
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--muted);
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .hero-risk {

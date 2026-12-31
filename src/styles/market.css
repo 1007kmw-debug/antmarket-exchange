@@ -123,7 +123,7 @@
 
 .market-header {
   display: grid;
-  grid-template-columns: 1.56fr 0.54fr 0.86fr 0.98fr;
+  grid-template-columns: minmax(0, 1.82fr) 44px minmax(0, 0.80fr) minmax(0, 0.90fr);
   padding: 5px 6px;
   font-size: 10.5px;
   font-weight: 700;
@@ -141,7 +141,7 @@
 .coin-row {
   width: 100%;
   display: grid;
-  grid-template-columns: 1.56fr 0.54fr 0.86fr 0.98fr;
+  grid-template-columns: minmax(0, 1.82fr) 44px minmax(0, 0.80fr) minmax(0, 0.90fr);
   align-items: center;
   gap: 4px;
   padding: 10px 4px;
@@ -154,7 +154,7 @@
 }
 
 .fav-star-btn {
-  width: 22px;
+  width: 18px;
   height: 24px;
   padding: 0;
   border: none;
@@ -214,9 +214,14 @@
   gap: 4px;
   font-size: 12.5px;
   font-weight: 800;
-  white-space: nowrap;
+  min-width: 0;
+}
+
+.switcher-name-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .switcher-price-col {
@@ -392,31 +397,41 @@
 .coin-info {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
   min-width: 0;
 }
 
 .coin-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
   display: grid;
   place-items: center;
-  font-size: 15px;
+  font-size: 14px;
   flex-shrink: 0;
 }
 
-.coin-names { min-width: 0; }
+.coin-names {
+  flex: 1;
+  min-width: 0;
+}
 
 .coin-name {
   font-size: 12.5px;
   font-weight: 800;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   display: flex;
   align-items: center;
-  gap: 3px;
+  flex-wrap: wrap;
+  column-gap: 4px;
+  row-gap: 2px;
+  min-width: 0;
+}
+
+.coin-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .coin-sub {
@@ -434,6 +449,8 @@
   padding: 1px 4px;
   border-radius: 4px;
   flex-shrink: 0;
+  white-space: nowrap;
+  line-height: 1.25;
 }
 
 .hold-dot.long { background: var(--up-soft); color: var(--up-text); }
@@ -517,13 +534,19 @@
 
 .graveyard-head strong { font-size: 13px; font-weight: 900; }
 
-.season-chip {
-  font-size: 10px;
-  font-weight: 800;
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: var(--pill);
-  color: var(--text-2);
+.graveyard-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 900;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.graveyard-ticker {
+  font-size: 11px;
+  font-weight: 700;
 }
 
 .graveyard-metrics {

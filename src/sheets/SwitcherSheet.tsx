@@ -70,7 +70,10 @@ export function SwitcherSheet({
                 <span className="switcher-emoji">{coin.emoji}</span>
                 <div className="switcher-name-col">
                   <div className="switcher-name">
-                    <span>{coin.name}</span>
+                    <span className="switcher-name-text">{coin.name}</span>
+                    <span className="season-ver-badge tabular" aria-label={`시즌 ${room.roundNum}`}>
+                      {room.roundNum}.0
+                    </span>
                     <span className="hero-ticker">{coin.ticker}</span>
                     {pos && (
                       <span className={`hold-dot ${pos.side}`}>
