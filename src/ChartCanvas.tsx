@@ -13,6 +13,8 @@ import {
 } from './chartUtils'
 import { COUNTDOWN_SEC, type Candle, type Position, type RoomState } from './engine'
 
+import type { LivePlayback } from './livePlayback'
+
 export type ChartTheme = 'dark' | 'light'
 
 type Props = {
@@ -24,6 +26,7 @@ type Props = {
   onTimeframeChange: (tf: TimeframeSec) => void
   theme: ChartTheme
   showTopTimeframeBar?: boolean
+  playback?: LivePlayback
 }
 
 const UP_COLOR = '#f04452'
@@ -210,6 +213,7 @@ export function ChartCanvas({
   timeframeSec,
   onTimeframeChange,
   theme,
+  playback,
   showTopTimeframeBar = false
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -338,6 +342,7 @@ export function ChartCanvas({
     }
   }
 
+  const animate = room.status === 'active' && room.phase === 'flying'
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
@@ -365,7 +370,10 @@ export function ChartCanvas({
       applyZoom(viewRef.current.visibleCount + step)
     }
 
-    const ro = new ResizeObserver(resize)
+    const ro = new ResizeObserver(() => {
+      resize()
+      if (!animate && document.visibilityState === 'visible') render()
+    })
     ro.observe(canvas)
     canvas.addEventListener('wheel', onWheel, { passive: false })
     resize()
@@ -388,8 +396,10 @@ export function ChartCanvas({
       const volH = 20
       const axisX = padL + plotW
 
-      const currentPrice = getRoomLivePrice(r, c.basePrice)
-      let aggregated: Candle[] = aggregateCandles(r.candles, tf)
+      const display = playback?.sample(r, performance.now())
+      const currentPrice = display?.price ?? getRoomLivePrice(r, c.basePrice)
+      const bars = display?.candles ?? r.candles
+      let aggregated: Candle[] = tf === 2 ? bars : aggregateCandles(bars, tf)
       if (aggregated.length === 0 && r.phase !== 'countdown') {
         aggregated = [
           {
@@ -869,16 +879,22 @@ export function ChartCanvas({
         ctx.fillText(formatChartTime(lastVisible.time), padL + (visible.length - 0.5) * slotW, padT + plotH + 11)
       }
 
-      frame = requestAnimationFrame(render)
+      if (animate && document.visibilityState === 'visible') frame = requestAnimationFrame(render)
     }
 
-    frame = requestAnimationFrame(render)
+    const resume = () => {
+      cancelAnimationFrame(frame)
+      if (document.visibilityState === 'visible') render()
+    }
+    document.addEventListener('visibilitychange', resume)
+    resume()
     return () => {
+      document.removeEventListener('visibilitychange', resume)
       cancelAnimationFrame(frame)
       ro.disconnect()
       canvas.removeEventListener('wheel', onWheel)
     }
-  }, [])
+  }, [animate, playback, coin.id, room.roundNum, theme, timeframeSec])
 
   // Non-obstructive top-right Liquid Glass pills (max 3, deduplicated liquidation relay + secondary alerts)
   type ChartToastTone = 'liq' | 'whale' | 'gold' | 'profit' | 'loss' | 'neutral'

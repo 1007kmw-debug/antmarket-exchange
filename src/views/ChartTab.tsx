@@ -8,6 +8,7 @@ import { TIMEFRAMES, type TimeframeSec } from '../chartTimeframe'
 import { formatChartTime } from '../chartUtils'
 import { ShieldIcon } from '../Icons'
 import { formatSignedBean } from '../uiFormat'
+import type { LivePlayback } from '../livePlayback'
 
 type Props = {
   selectedRoom: RoomState
@@ -19,6 +20,7 @@ type Props = {
   setTimeframeSec: (tf: TimeframeSec) => void
   theme: ChartTheme
   wsMode?: 'live' | 'local'
+  playback?: LivePlayback
   latestChat?: ChatMessageDto
   latestChatReported?: boolean
   serverOffsetMs?: number
@@ -35,6 +37,7 @@ export function ChartTab({
   setTimeframeSec,
   theme,
   wsMode = 'local',
+  playback,
   latestChat,
   latestChatReported = false,
   serverOffsetMs = 0,
@@ -46,6 +49,7 @@ export function ChartTab({
         <div className="chart-box delisted-chart">
           <ChartCanvas
             room={selectedRoom}
+            playback={playback}
             coin={selectedCoin}
             position={selectedPos}
             nowSec={nowSec}
@@ -158,6 +162,7 @@ export function ChartTab({
         <div className="chart-box tall">
           <ChartCanvas
             room={selectedRoom}
+            playback={playback}
             coin={selectedCoin}
             position={selectedPos}
             nowSec={nowSec}

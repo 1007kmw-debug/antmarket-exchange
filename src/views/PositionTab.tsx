@@ -20,6 +20,7 @@ type Props = {
   m: MarketState
   selectedCoin: CoinDef
   selectedRoom: RoomState
+  displayedPrice?: number
   selectedPos: Position | undefined
   isSelectedDelisted: boolean
   orderFilter: OrderFilter
@@ -34,6 +35,7 @@ export function PositionTab({
   m,
   selectedCoin,
   selectedRoom,
+  displayedPrice,
   selectedPos,
   isSelectedDelisted,
   orderFilter,
@@ -47,8 +49,8 @@ export function PositionTab({
     <div className="tab-scroll-panel">
       {selectedPos && !isSelectedDelisted ? (
         (() => {
-          const curPrice = getRoomLivePrice(selectedRoom, selectedCoin.basePrice)
-          const liveVal = calcPositionValue(selectedPos, selectedRoom.mult)
+          const curPrice = displayedPrice ?? getRoomLivePrice(selectedRoom, selectedCoin.basePrice)
+          const liveVal = calcPositionValue(selectedPos, displayedPrice == null ? selectedRoom.mult : curPrice / selectedCoin.basePrice)
           const pnl = liveVal - selectedPos.stake
           const pct = (pnl / Math.max(1, selectedPos.stake)) * 100
           const isProfit = pct >= 0

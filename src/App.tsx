@@ -35,6 +35,7 @@ import { MarketAudio } from './audio'
 import type { ChartTheme } from './ChartCanvas'
 import { type TimeframeSec } from './chartTimeframe'
 import { getRoomLivePrice } from './chartUtils'
+import { LivePlayback } from './livePlayback'
 import {
   ApiError,
   blockUser,
@@ -302,6 +303,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null)
   const [wsMode, setWsMode] = useState<'live' | 'local'>('local')
   const wsConnectedRef = useRef(false)
+  const playback = useLazyRef(() => new LivePlayback()).current
   const socketRef = useRef<MarketSocketClient | null>(null)
   const [myPublicId, setMyPublicId] = useState('')
   const myPublicIdRef = useRef('')
@@ -678,6 +680,7 @@ export function App() {
       const client = connectMarketSocket({
         onOpen: () => {
           if (cancelled) return
+          playback.reset()
           wsConnectedRef.current = true
           setWsMode('live')
           const cur = selectedCoinRef.current
@@ -685,6 +688,7 @@ export function App() {
         },
         onClose: () => {
           if (cancelled) return
+          playback.reset()
           wsConnectedRef.current = false
           setWsMode('local')
         },
@@ -705,9 +709,11 @@ export function App() {
             m.player.nickname = nick
             applyBlockedSet(msg.payload.blockedUserIds)
           } else if (msg.type === 'market.snapshot') {
+            playback.reset()
             applyMarketSnapshot(m, msg.payload, msg.serverTime)
             setTick(v => (v + 1) % 1_000_000)
           } else if (msg.type === 'room.snapshot') {
+            playback.reset()
             const chats = applyRoomSnapshot(m, msg.payload, msg.serverTime)
             const visible = filterVisibleChats(chats, blockedIdsRef.current)
             setRoomChatsByCoin(prev => ({ ...prev, [msg.payload.coinId]: visible }))
@@ -716,12 +722,15 @@ export function App() {
             const heldBefore = new Set<string>(
               Object.keys(m.player.positions).filter(id => !!m.player.positions[id])
             )
+            const selected = selectedCoinRef.current
+            playback.begin(selected ? m.rooms[selected] : undefined, msg.payload, performance.now())
             const events = applyMarketTick(m, msg.payload, msg.serverTime)
             handlersRef.current.processSimEvents(events, performance.now())
             handlersRef.current.consumeNotifications(heldBefore)
             handlersRef.current.checkBankruptcy(performance.now())
             setTick(v => (v + 1) % 1_000_000)
           } else if (msg.type === 'room.delisted') {
+            if (selectedCoinRef.current === msg.payload.coinId) playback.reset()
             const heldBefore = new Set<string>(
               Object.keys(m.player.positions).filter(id => !!m.player.positions[id])
             )
@@ -732,6 +741,7 @@ export function App() {
             setTick(v => (v + 1) % 1_000_000)
           } else if (msg.type === 'room.relisted') {
             const { oldCoinId, newCoinId } = applyRoomRelisted(m, msg.payload, msg.serverTime)
+            if (selectedCoinRef.current === oldCoinId) playback.reset()
             if (oldCoinId !== newCoinId) {
               setRoomChatsByCoin(prev => {
                 if (!(oldCoinId in prev)) return prev
@@ -780,6 +790,7 @@ export function App() {
 
   // Subscribe/unsubscribe room channel on coin selection or live reconnect
   useEffect(() => {
+    playback.reset()
     const client = socketRef.current
     if (!client || wsMode !== 'live') return
     if (selectedCoinId) client.subscribe(selectedCoinId)
@@ -822,9 +833,18 @@ export function App() {
     let prevObservedCoinId: string | null = null
     let prevObservedPhase: string | null = null
     let frame = 0
+    let timer = 0
+    const schedule = () => {
+      if (document.visibilityState !== 'visible') return
+      if (wsConnectedRef.current) {
+        timer = window.setTimeout(() => loop(performance.now()), rescueActiveRef.current ? 80 : 210)
+      } else {
+        frame = requestAnimationFrame(loop)
+      }
+    }
 
     const loop = (now: number) => {
-      const dt = Math.min(0.08, Math.max(0, (now - last) / 1000))
+      const dt = Math.min(wsConnectedRef.current ? 0.5 : 0.08, Math.max(0, (now - last) / 1000))
       last = now
       const m = marketRef.current
 
@@ -906,13 +926,14 @@ export function App() {
 
       quoteAccum += dt
       const cfg = SPEED_CONFIG[marketSpeedRef.current]
-      const effectiveInterval = activePhase === 'countdown' ? 0.1 : cfg.quoteIntervalSec
+      const effectiveInterval = wsConnectedRef.current ? 0.2 : activePhase === 'countdown' ? 0.1 : cfg.quoteIntervalSec
       if (quoteAccum >= effectiveInterval || contextChanged || hasMajorEvent) {
         quoteAccum = 0
 
         const activeDef = activeId ? COIN_BY_ID[activeId] : undefined
+        const display = activeRoom ? playback.sample(activeRoom, now) : undefined
         if (activeId && activeRoom && activeDef && activeRoom.status === 'active' && activeRoom.phase === 'flying') {
-          const lp = getRoomLivePrice(activeRoom, activeDef.basePrice)
+          const lp = display?.price ?? getRoomLivePrice(activeRoom, activeDef.basePrice)
           const formatted = formatPriceBean(lp)
           const diff = lp - activeDef.basePrice
           const lpPct = (diff / activeDef.basePrice) * 100
@@ -943,7 +964,7 @@ export function App() {
         if (closeBtnPnlRef.current && activeId && activeRoom && activeRoom.status === 'active') {
           const activePos = m.player.positions[activeId]
           if (activePos) {
-            const liveVal = calcPositionValue(activePos, activeRoom.mult)
+            const liveVal = calcPositionValue(activePos, display && activeDef ? display.price / activeDef.basePrice : activeRoom.mult)
             const livePnl = liveVal - activePos.stake
             const roundedPnl = Math.round(livePnl)
             closeBtnPnlRef.current.textContent = formatSignedBean(livePnl)
@@ -953,7 +974,7 @@ export function App() {
 
         setTick(v => (v + 1) % 1_000_000)
       }
-      frame = requestAnimationFrame(loop)
+      schedule()
     }
 
     const onPtrUp = (e: PointerEvent) => {
@@ -964,8 +985,18 @@ export function App() {
     window.addEventListener('pointercancel', onPtrUp)
     window.addEventListener('blur', onBlur)
 
-    frame = requestAnimationFrame(loop)
+    const onVisibility = () => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+      playback.reset()
+      last = performance.now()
+      schedule()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    schedule()
     return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.clearTimeout(timer)
       cancelAnimationFrame(frame)
       window.removeEventListener('pointerup', onPtrUp)
       window.removeEventListener('pointercancel', onPtrUp)
@@ -1322,6 +1353,8 @@ export function App() {
   const selectedRoom = selectedCoinId ? m.rooms[selectedCoinId] : null
   const selectedPos = selectedCoinId ? m.player.positions[selectedCoinId] : undefined
   const isSelectedDelisted = !!selectedRoom && selectedRoom.status === 'delisted'
+  const displayedPrice = selectedRoom && wsMode === 'live'
+    ? playback.sample(selectedRoom, performance.now())?.price : undefined
 
   const glassRatio = navGlassTransparency / 100
   const shellStyle = {
@@ -1542,7 +1575,7 @@ export function App() {
               </button>
             </div>
             {(() => {
-              const livePrice = getRoomLivePrice(selectedRoom, selectedCoin.basePrice)
+              const livePrice = displayedPrice ?? getRoomLivePrice(selectedRoom, selectedCoin.basePrice)
               const diff = livePrice - selectedCoin.basePrice
               const roomPct = (diff / selectedCoin.basePrice) * 100
               const colorClass = isSelectedDelisted
@@ -1663,6 +1696,7 @@ export function App() {
                   setTimeframeSec={setTimeframeSec}
                   theme={theme}
                   wsMode={wsMode}
+                  playback={wsMode === 'live' ? playback : undefined}
                   latestChat={latestChat}
                   latestChatReported={latestChat ? reportedIds.has(latestChat.id) : false}
                   serverOffsetMs={serverOffsetMs}
@@ -1676,6 +1710,7 @@ export function App() {
                 m={m}
                 selectedCoin={selectedCoin}
                 selectedRoom={selectedRoom}
+                displayedPrice={displayedPrice}
                 selectedPos={selectedPos}
                 isSelectedDelisted={isSelectedDelisted}
                 orderFilter={orderFilter}
@@ -1746,7 +1781,7 @@ export function App() {
             ) : selectedPos ? (
               (() => {
                 const hasOrder = selectedPos.takeProfitPrice != null || selectedPos.stopLossPrice != null
-                const liveVal = calcPositionValue(selectedPos, selectedRoom.mult)
+                const liveVal = calcPositionValue(selectedPos, displayedPrice == null ? selectedRoom.mult : displayedPrice / selectedCoin.basePrice)
                 const livePnl = liveVal - selectedPos.stake
                 const roundedPnl = Math.round(livePnl)
                 const pnlText = formatSignedBean(livePnl)

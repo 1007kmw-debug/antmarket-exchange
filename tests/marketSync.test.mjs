@@ -18,6 +18,41 @@ import {
   filterVisibleChats,
   formatChatTimeHHMM
 } from '../src/marketSync.ts'
+import { interpolatePrice, LivePlayback } from '../src/livePlayback.ts'
+
+test('price path clamps both endpoints and interpolates each segment', () => {
+  const path = [120, 90]
+  assert.equal(interpolatePrice(100, path, 0), 100)
+  assert.equal(interpolatePrice(100, path, 0.25), 110)
+  assert.equal(interpolatePrice(100, path, 0.5), 120)
+  assert.equal(interpolatePrice(100, path, 0.75), 105)
+  assert.equal(interpolatePrice(100, path, 1), 90)
+  assert.equal(interpolatePrice(100, path, 2), 90)
+})
+
+test('live playback hides future wicks, keeps server OHLC intact and resets across rooms', () => {
+  const playback = new LivePlayback()
+  const base = { time: 0, open: 100, high: 101, low: 99, close: 100, volume: 2 }
+  const room = { coinId: 'mon', roundNum: 1, status: 'active', phase: 'flying', candles: [base] }
+  const tick = {
+    subscribedCoinId: 'mon', roomPricePath: [110, 120], roomTickIntervalMs: 2000,
+    coins: [makeSummary(COIN_BY_ID.mon, { price: 120, phaseElapsed: 2 })],
+    roomCandles: [{ ...base, high: 118, low: 95, close: 118 },
+      { ...base, time: 2, open: 118, low: 118, high: 120, close: 120 }]
+  }
+  playback.begin(room, tick, 0)
+  room.candles = structuredClone(tick.roomCandles)
+  assert.deepEqual(playback.sample(room, 0).candles, [base])
+  const mid = playback.sample(room, 975)
+  assert.equal(mid.price, 110)
+  assert.equal(mid.candles[0].high, 110)
+  assert.equal(mid.candles[0].low, 99)
+  assert.equal(playback.sample(room, 1950), undefined)
+  assert.deepEqual(room.candles, tick.roomCandles)
+  assert.equal(playback.sample({ ...room, coinId: 'ot' }, 900), undefined)
+  playback.reset()
+  assert.equal(playback.sample(room, 900), undefined)
+})
 
 function makeSummary(coin, overrides = {}) {
   return {

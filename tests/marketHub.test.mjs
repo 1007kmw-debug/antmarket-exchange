@@ -1,4 +1,7 @@
 import test from 'node:test'
+import { LivePlayback } from '../src/livePlayback.ts'
+import { applyMarketTick } from '../src/marketSync.ts'
+import { createMarket } from '../src/engine.ts'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
@@ -277,6 +280,28 @@ test('2s alarm advances market by exact 0.1s x 20 substeps, pauses when idle, re
   assert.ok(tick)
   assert.equal(tick.payload.subscribedCoinId, 'mon')
   assert.ok(Array.isArray(tick.payload.roomCandles))
+  const path = tick.payload.roomPricePath
+  assert.equal(path.length, 10)
+  assert.ok(path.every(Number.isFinite))
+  assert.equal(path.at(-1), tick.payload.coins.find(c => c.id === 'mon').price)
+  assert.equal(tick.payload.roomTickIntervalMs, 2000)
+  assert.ok(tick.payload.coins.every(c => !('roomPricePath' in c)))
+  const clientMarket = createMarket()
+  const clientRoom = clientMarket.rooms.mon
+  clientRoom.candles = roomSnap.payload.candles
+  const playback = new LivePlayback()
+  playback.begin(clientRoom, tick.payload, 0)
+  applyMarketTick(clientMarket, tick.payload, tick.serverTime)
+  const serverBars = structuredClone(clientRoom.candles)
+  for (let frame = 0; frame < 117; frame++) {
+    const display = playback.sample(clientRoom, frame * 1000 / 60)
+    assert.ok(display)
+    const bar = display.candles.at(-1)
+    assert.equal(bar.close, display.price)
+    assert.ok(bar.low <= bar.close && bar.close <= bar.high)
+  }
+  assert.equal(playback.sample(clientRoom, 1950), undefined)
+  assert.deepEqual(clientRoom.candles, serverBars)
   assertNoPrivateData(tick, [user.internalId, user.guestId, user.sessionToken])
 
   // Disconnect last socket -> idle alarm cancelled; reconnect -> alarm resumed.
@@ -285,6 +310,12 @@ test('2s alarm advances market by exact 0.1s x 20 substeps, pauses when idle, re
 
   const conn2 = await fx.connectWs(user)
   assert.equal(fx.getAlarm(), fx.getNow() + HUB_TICK_MS)
+  fx.advanceTime(HUB_TICK_MS)
+  await fx.hub.alarm()
+  const lobby = conn2.drain().find(m => m.type === 'market.tick')
+  assert.ok(!('roomPricePath' in lobby.payload))
+  assert.ok(!('roomTickIntervalMs' in lobby.payload))
+  await conn2.sendClient('room.subscribe', { coinId: 'latebus' })
 
   // Force an imminent delisting on 'latebus' and step until delisted & relisted.
   const bus = fx.hub.market.rooms.latebus
@@ -296,6 +327,9 @@ test('2s alarm advances market by exact 0.1s x 20 substeps, pauses when idle, re
     await fx.hub.alarm()
     for (const msg of conn2.drain()) {
       assertNoPrivateData(msg, [user.internalId, user.guestId, user.sessionToken])
+      if (msg.type === 'market.tick' && msg.payload.coins.some(c => c.id === 'latebus' && c.status === 'delisted')) {
+        assert.ok(!('roomPricePath' in msg.payload))
+      }
       if (msg.type === 'room.delisted' && msg.payload.coinId === 'latebus') {
         sawDelisted = true
         assert.ok(msg.payload.relistAt > msg.payload.delistedAt)

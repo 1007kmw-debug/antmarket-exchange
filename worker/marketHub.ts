@@ -570,6 +570,12 @@ export class MarketHub {
 
     const pendingEvents: PendingRoomEvent[] = []
     const serverTime = this.now()
+    // Share one sample buffer per subscribed room, never across seasons.
+    const paths = new Map<string, number[]>()
+    for (const socket of sockets) {
+      const id = this.getAttachment(socket)?.subscribedCoinId
+      if (id && this.market.rooms[id]?.status === 'active') paths.set(id, [])
+    }
 
     for (let step = 0; step < HUB_SUBSTEPS_PER_TICK; step++) {
       const before = this.market.activeCoins.map(c => {
@@ -588,6 +594,14 @@ export class MarketHub {
         const curCoin = this.market.activeCoins[idx]
         const curRoom = this.market.rooms[curCoin.id]
         if (!curRoom) continue
+        const path = paths.get(curCoin.id)
+        if (path) {
+          if (curRoom.status !== 'active' || prev?.id !== curCoin.id || prev.roundNum !== curRoom.roundNum) {
+            paths.delete(curCoin.id)
+          } else if ((step + 1) % 2 === 0) {
+            path.push(getRoomLivePrice(curRoom, curCoin.basePrice))
+          }
+        }
 
         if (prev && prev.id === curCoin.id && prev.status === 'active' && curRoom.status === 'delisted') {
           const settlement = curRoom.settlement
@@ -687,6 +701,14 @@ export class MarketHub {
         const room = this.market.rooms[subId]
         payload.subscribedCoinId = subId
         payload.roomCandles = room.candles.slice(-2).map(serializeCandle)
+        const path = paths.get(subId)
+        const summary = coinSummaries.find(coin => coin.id === subId)
+        if (summary?.status === 'active' && summary.phase === 'flying' &&
+            path?.length === HUB_SUBSTEPS_PER_TICK / 2 && path.every(Number.isFinite)) {
+          path[path.length - 1] = summary.price
+          payload.roomPricePath = path
+          payload.roomTickIntervalMs = HUB_TICK_MS
+        }
         const fresh = feedDeltaByCoin.get(subId)
         if (fresh) payload.roomFeed = fresh
         payload.roomLiquidations = room.liquidations

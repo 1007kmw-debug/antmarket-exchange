@@ -188,6 +188,8 @@ export type MarketTickPayload = {
   hanRiverQueue: number
   subscribedCoinId?: string
   roomCandles?: PublicCandle[]
+  roomPricePath?: number[]
+  roomTickIntervalMs?: number
   roomFeed?: PublicFeedItemDto[]
   roomLiquidations?: PublicLiquidationDto[]
 }
