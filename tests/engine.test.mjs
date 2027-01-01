@@ -923,7 +923,7 @@ test('global theme market events activate on cycle, emit ticker, and expire clea
   const prevTickerLen = m.globalTicker.length
   stepMarket(m, 0.1, () => 0.5)
   assert.ok(m.activeEvent)
-  assert.equal(m.activeEvent.theme, 'office')
+  assert.equal(m.activeEvent.theme, 'semi')
   assert.equal(m.nextEventAt, m.activeEvent.startedAt + GLOBAL_EVENT_CYCLE_SEC)
   assert.ok(m.globalTicker.length >= prevTickerLen)
   assert.ok(m.globalTicker[0].text.includes('돌발 이벤트'))

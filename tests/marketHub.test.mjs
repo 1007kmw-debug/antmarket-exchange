@@ -5,7 +5,7 @@ import { createMarket } from '../src/engine.ts'
 import assert from 'node:assert/strict'
 import { createFixture } from './hubFixture.mjs'
 import worker from '../worker/index.ts'
-import { HUB_TICK_MS, validateChatMessage } from '../worker/marketHub.ts'
+import { HUB_TICK_MS, reconcileMarketCatalog, validateChatMessage } from '../worker/marketHub.ts'
 
 const FORBIDDEN_KEYS = new Set([
   'rugAtSec',
@@ -185,6 +185,89 @@ test('validateChatMessage enforces length, whitespace, banned terms, and url/pho
   assert.equal(validateChatMessage('https://spam.example.com').code, 'CHAT_DISALLOWED')
   assert.equal(validateChatMessage('t.me/spamgroup').code, 'CHAT_DISALLOWED')
   assert.equal(validateChatMessage('연락처 010-1234-5678').code, 'CHAT_DISALLOWED')
+})
+
+test('reconcileMarketCatalog refreshes stale DO names, tickers, themes, and events without altering market state', () => {
+  const m = createMarket('복원테스트', () => 0.5)
+  const monRoom = m.rooms.mon
+  monRoom.mult = 1.37
+  monRoom.roundNum = 3
+  monRoom.candles.push({ time: 2, open: 1000, high: 1400, low: 990, close: 1370, volume: 42 })
+  const savedCandles = structuredClone(monRoom.candles)
+
+  m.activeCoins = m.activeCoins.map(c =>
+    c.id === 'mon' ? { ...c, ticker: 'MON', name: '월요일삭제', theme: 'office', emoji: '📅' } : c
+  )
+  m.upcoming = [
+    {
+      ...m.upcoming[0],
+      id: 'offtime',
+      ticker: 'OFFTIME',
+      name: '정시퇴근',
+      theme: 'office',
+      replaces: 'mon',
+      at: 999
+    }
+  ]
+  m.graveyard = [
+    {
+      coinId: 'mint',
+      ticker: 'MINT',
+      name: '민초단',
+      season: 1,
+      peakPrice: 3100,
+      lastTradingPrice: 2000,
+      survivalSec: 120,
+      delistedAt: 10,
+      topExits: [],
+      mostTrapped: null,
+      receipt: null
+    }
+  ]
+  m.activeEvent = {
+    id: 'office_lunch',
+    theme: 'office',
+    themeLabel: '직장인 테마',
+    title: '점심시간 10분 연장 소식',
+    effectLabel: '직장인 테마 상승 우세',
+    driftBias: 0.004,
+    volMult: 1.3,
+    startedAt: 180,
+    endsAt: 200
+  }
+  monRoom.rumor = '국회, 월요일 오전 9시 폐지 법안 초안 검토 중'
+  monRoom.feed.push({
+    id: 'old-rumor',
+    coinId: 'mon',
+    kind: 'rumor',
+    text: '국회, 월요일 오전 9시 폐지 법안 초안 검토 중',
+    tone: 'gold',
+    at: 0
+  })
+
+  reconcileMarketCatalog(m)
+
+  const monDef = m.activeCoins.find(c => c.id === 'mon')
+  assert.equal(monDef.name, '삼선전자')
+  assert.equal(monDef.ticker, 'SMSN')
+  assert.equal(monDef.theme, 'semi')
+  assert.equal(m.upcoming[0].name, '마이클소프트')
+  assert.equal(m.upcoming[0].ticker, 'MSFX')
+  assert.equal(m.upcoming[0].replaces, 'mon')
+  assert.equal(m.upcoming[0].at, 999)
+  assert.equal(m.graveyard[0].name, '카카온')
+  assert.equal(m.graveyard[0].ticker, 'KKON')
+  assert.equal(m.activeEvent.id, 'semi_export')
+  assert.equal(m.activeEvent.theme, 'semi')
+  assert.equal(m.activeEvent.themeLabel, '반도체·AI 테마')
+  assert.equal(m.activeEvent.title, '반도체 수출 지표 호조')
+  assert.equal(m.activeEvent.startedAt, 180)
+  assert.equal(m.activeEvent.endsAt, 200)
+  assert.equal(monRoom.mult, 1.37)
+  assert.equal(monRoom.roundNum, 3)
+  assert.deepEqual(monRoom.candles, savedCandles)
+  assert.ok(!monRoom.rumor.includes('월요일'))
+  assert.ok(!monRoom.feed.find(f => f.id === 'old-rumor').text.includes('월요일'))
 })
 
 test('chat.send enforces cooldown, does not affect price drivers, persists to D1, and respects blocks/reports', async t => {

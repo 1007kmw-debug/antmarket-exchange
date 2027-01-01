@@ -119,6 +119,7 @@ import {
 import {
   AlertTriangleIcon,
   AntLogoIcon,
+  AssetBadge,
   BackChevronIcon,
   ChevronDownIcon,
   GuideNavIcon,
@@ -2385,7 +2386,9 @@ export function App() {
                 aria-label="종목 빠른 전환"
                 onClick={() => setSwitcherSheetOpen(true)}
               >
-                <span className="hero-emoji">{selectedCoin.emoji}</span>
+                <span className="hero-emoji">
+                  <AssetBadge coin={selectedCoin} size={20} />
+                </span>
                 <strong className="hero-name">{selectedCoin.name}</strong>
                 <span className="season-ver-badge tabular" aria-label={`시즌 ${selectedRoom.roundNum}`}>
                   {selectedRoom.roundNum}.0
@@ -2743,7 +2746,7 @@ export function App() {
                 • 3·5·10·20배는 평균 진입가 대비 <strong>28·16·8·4%</strong> 불리하게 움직이면 강제 청산됩니다.<br />
                 • 상장폐지 시 미청산 공매도는 <strong>마지막 정상 거래가로 동결 정산</strong>되며 보너스는 없습니다.<br />
                 • <strong>자동 청산 예약 (TP/SL)</strong>은 청산선 안쪽에서만 유효합니다. 롱 SL은 상폐 시 설정가의 97%로 정산되며 청산선에 닿으면 전액 손실이 날 수 있습니다.<br />
-                • 0{CURRENCY_UNIT} 파산 시 <strong>5초 단기 알바 복구</strong>로 다시 시작할 수 있습니다.
+                • 0{CURRENCY_UNIT} 파산 시 <strong>파산 복구</strong>로 다시 시작할 수 있습니다.
               </div>
             </div>
           )}

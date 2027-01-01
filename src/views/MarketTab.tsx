@@ -18,7 +18,7 @@ import {
   resolveNoticeDirection,
   type MarketBalanceInput
 } from '../marketSummary'
-import { LockIcon, MissionIcon, StarIcon } from '../Icons'
+import { AssetBadge, LockIcon, MissionIcon, StarIcon } from '../Icons'
 import { formatSignedBean } from '../uiFormat'
 
 export type MarketSubTab = 'active' | 'graveyard' | 'upcoming'
@@ -386,15 +386,7 @@ export function MarketTab({
                       >
                         <StarIcon filled={isFav} size={13} />
                       </button>
-                      <div
-                        className="coin-icon"
-                        style={{
-                          background: `${coin.badgeColor}20`,
-                          border: `1px solid ${coin.badgeColor}4f`
-                        }}
-                      >
-                        {coin.emoji}
-                      </div>
+                      <AssetBadge coin={coin} size={24} />
                       <div className="coin-names">
                         <div className="coin-name">
                           <span className="coin-name-text">{coin.name}</span>
@@ -482,7 +474,7 @@ export function MarketTab({
                 <div key={`${g.coinId}-${g.season}-${idx}`} className="graveyard-card tabular">
                   <div className="graveyard-head">
                     <strong className="graveyard-title">
-                      <span>{def?.emoji ?? '·'}</span>
+                      {def && <AssetBadge coin={def} size={18} />}
                       <span>{g.name}</span>
                       <span className="season-ver-badge tabular" aria-label={`시즌 ${g.season}`}>
                         {g.season}.0
@@ -540,7 +532,9 @@ export function MarketTab({
                       </div>
                       <div className="coin-names">
                         <div className="coin-name">
-                          {u.emoji} {u.name} <span className="muted-text">{u.ticker}</span>
+                          <AssetBadge coin={u} size={16} />
+                          <span className="coin-name-text">{u.name}</span>
+                          <span className="muted-text">{u.ticker}</span>
                         </div>
                         <div className="coin-sub">
                           {u.riskLabel} · {replacesDef ? `${replacesDef.name} 후속` : '신규 슬롯'}

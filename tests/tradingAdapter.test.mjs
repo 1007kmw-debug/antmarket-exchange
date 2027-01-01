@@ -172,7 +172,7 @@ test('createReceiptDeduper and dedupKeyForUpdate prevent HTTP/WS duplicate feedb
 })
 
 test('receiptToHistoryRow and formatPortfolioFeedback map all receipt reasons safely', () => {
-  const coinNameOf = id => (id === 'mon' ? '월요일삭제' : id)
+  const coinNameOf = id => (id === 'mon' ? '삼선전자' : id)
   const reasons = [
     'open',
     'add',

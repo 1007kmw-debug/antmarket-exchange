@@ -5,7 +5,7 @@ export type CopyMode = 'toss' | 'global'
 export const DEFAULT_COPY_MODE: CopyMode = 'toss'
 
 export type BotReactionKind = 'bigEntry' | 'scaleIn' | 'profitExit' | 'lossExit' | 'delistTrapped'
-export type GlobalEventTheme = 'office' | 'food' | 'commute' | 'all'
+export type GlobalEventTheme = 'semi' | 'bigtech' | 'platform' | 'crypto' | 'commodity' | 'all'
 export type GlobalEventTemplate = {
   id: string
   theme: GlobalEventTheme
@@ -101,7 +101,7 @@ const TOSS_COPY: AppCopy = {
   paidNewsLong: [
     '한줄톡 관심 급증 소식',
     `대형 참여자 500억${CURRENCY_UNIT} 규모 유입 관측`,
-    '상위 자산 보유자 매수세 포착'
+    '상위 자산 보유자 진입세 포착'
   ],
   paidNewsShort: [
     '단기 급등 후 대량 차익 실현 물량 포착',
@@ -140,8 +140,8 @@ const TOSS_COPY: AppCopy = {
     whale: '시장 큰손 참여자',
     highMult: '고수익 기록 보유자',
     betraySingle: '0.5초 탈출 장인',
-    winStreak: '원칙 매매 승부사',
-    bankruptOnce: '단기 알바 복구러',
+    winStreak: '규칙 매매 승부사',
+    bankruptOnce: '재도전 복구러',
     challenger: (seed: string) => `${seed} 챌린저`
   },
   perks: {
@@ -159,19 +159,19 @@ const TOSS_COPY: AppCopy = {
     b3: '야수의심장',
     b4: '소액익절러',
     b5: '눈치탈출장인',
-    b6: '직장인김대리',
-    b7: '반민초파',
-    b8: '단기알바장인',
+    b6: '반도체분석가',
+    b7: '헤지전략가',
+    b8: '스캘핑장인',
     b9: '하락장매니아',
     b10: '추세추종러',
     b11: '용돈투자러',
-    b12: '치킨값목표',
-    b13: '판교개발자',
+    b12: '차트분석가',
+    b13: '퀀트개발자',
     b14: '장기보유러',
     b15: '신중파개미',
-    b16: '소확행러너',
-    b17: '분할매수파',
-    b18: '국밥값목표',
+    b16: '분산투자러',
+    b17: '분할진입파',
+    b18: '단타승부사',
     b19: '속보알리미',
     b20: '하락장분석가'
   },
@@ -203,29 +203,47 @@ const TOSS_COPY: AppCopy = {
   },
   globalEvents: [
     {
-      id: 'office_lunch',
-      theme: 'office',
-      themeLabel: '직장인 테마',
-      title: '점심시간 10분 연장 소식',
-      effectLabel: '직장인 테마 상승 우세',
+      id: 'semi_export',
+      theme: 'semi',
+      themeLabel: '반도체·AI 테마',
+      title: '반도체 수출 지표 호조',
+      effectLabel: '반도체·AI 테마 상승 우세',
       driftBias: 0.004,
       volMult: 1.3
     },
     {
-      id: 'food_snack',
-      theme: 'food',
-      themeLabel: '식음료 테마',
-      title: '오후 간식 타임 개시',
-      effectLabel: '식음료 테마 상승 우세',
+      id: 'crypto_inflow',
+      theme: 'crypto',
+      themeLabel: '디지털자산 테마',
+      title: '주요 거래소 대형 자금 유입',
+      effectLabel: '디지털자산 상승 우세',
       driftBias: 0.004,
       volMult: 1.3
     },
     {
-      id: 'commute_rain',
-      theme: 'commute',
-      themeLabel: '일상·통근 테마',
-      title: '갑작스런 소나기 예보',
-      effectLabel: '일상·통근 변동성 확대',
+      id: 'bigtech_caution',
+      theme: 'bigtech',
+      themeLabel: '빅테크·모빌 테마',
+      title: '글로벌 수급 불안 확대',
+      effectLabel: '빅테크·모빌 하락 우세',
+      driftBias: -0.0035,
+      volMult: 1.35
+    },
+    {
+      id: 'commodity_safe',
+      theme: 'commodity',
+      themeLabel: '실물·에너지 테마',
+      title: '안전자산 선호 확산',
+      effectLabel: '실물·에너지 상승 우세',
+      driftBias: 0.004,
+      volMult: 1.3
+    },
+    {
+      id: 'platform_earnings',
+      theme: 'platform',
+      themeLabel: '국내 플랫폼 테마',
+      title: '국내 플랫폼 실적 경계감',
+      effectLabel: '국내 플랫폼 하락 우세',
       driftBias: -0.0035,
       volMult: 1.35
     },
@@ -239,30 +257,13 @@ const TOSS_COPY: AppCopy = {
       volMult: 1.35
     }
   ],
-  coinOverrides: {
-    mars: {
-      ticker: 'FRI',
-      name: '금요점심',
-      emoji: '🍗',
-      tag: '고위험 · 생활 밈',
-      rumors: [
-        '금요일 점심 특선 메뉴 공개 임박',
-        '팀 점심 회식 메뉴 투표 시작',
-        '인기 맛집 웨이팅 급증 소식'
-      ],
-      rugReasons: [
-        '부장님 "오늘은 간단히 김밥 먹자" 선언',
-        '맛집 웨이팅 87팀 확인 후 전원 철수',
-        '오후 1시 긴급 회의 잡히며 점심 증발'
-      ]
-    }
-  }
+  coinOverrides: {}
 }
 
 const GLOBAL_COPY: AppCopy = {
   brandName: '개미비트',
   brandBadge: 'SIM · ARCADE',
-  pageTitle: '개미비트 · SIM — 모의 밈코인 차트 게임',
+  pageTitle: '개미비트 · SIM — 모의 자산 차트 게임',
   riskAwareness: '과열 구간 추격 진입은 손실이 빠릅니다. 미리 손절(SL) 기준을 세워보세요.',
   disclaimer: '실제 화폐·가상자산과 무관한 무료 모의 게임입니다.',
   longShills: ['화성 간다!!', '지금 팔면 흑우', '아직 저점임ㅋㅋ', '끝까지 존버!!'],
@@ -270,7 +271,7 @@ const GLOBAL_COPY: AppCopy = {
   botLongChats: ['화성 간다!! 아직 저점', '이거 진짜 간다ㅋㅋ', '눌림목 매수 찬스!', '지금 팔면 아쉬울걸'],
   botShortChats: ['곧 상폐임ㅋㅋ', '고점 냄새 나는데?', '차익 실현 구간!', '단기 급등 부담되네요'],
   paidNewsLong: [
-    '나스닥 상장 임박설 유포 중',
+    '글로벌 거래소 상장 임박설 유포 중',
     `기관 500억${CURRENCY_UNIT} 몰래 매집 중이라 주장`,
     '전설의 고래가 매수 버튼 올렸다고 외침'
   ],
@@ -330,19 +331,19 @@ const GLOBAL_COPY: AppCopy = {
     b3: '야수의심장',
     b4: '겁쟁이1.3배런',
     b5: '눈치탈출장인',
-    b6: '영끌김대리',
-    b7: '반민초파',
-    b8: '단기알바장인',
+    b6: '반도체분석가',
+    b7: '헤지전략가',
+    b8: '스캘핑장인',
     b9: '하락장매니아',
-    b10: '화성티켓구매',
-    b11: '엄카풀매수',
-    b12: '치킨값목표',
-    b13: '판교개발자',
+    b10: '추세추종러',
+    b11: '모멘텀트레이더',
+    b12: '차트분석가',
+    b13: '퀀트개발자',
     b14: '물린존버왕',
     b15: '신중파개미',
-    b16: '소확행러너',
-    b17: '분할매수파',
-    b18: '국밥값1.5배',
+    b16: '분산투자러',
+    b17: '분할진입파',
+    b18: '단타승부사',
     b19: '속보알리미',
     b20: '하락장승리자'
   },
@@ -374,29 +375,47 @@ const GLOBAL_COPY: AppCopy = {
   },
   globalEvents: [
     {
-      id: 'office_lunch',
-      theme: 'office',
-      themeLabel: '직장인 테마',
-      title: '점심시간 10분 연장 소식',
-      effectLabel: '직장인 테마 급등 우세',
+      id: 'semi_export',
+      theme: 'semi',
+      themeLabel: '반도체·AI 테마',
+      title: '반도체 수출 지표 호조',
+      effectLabel: '반도체·AI 테마 상승 우세',
       driftBias: 0.004,
       volMult: 1.3
     },
     {
-      id: 'food_snack',
-      theme: 'food',
-      themeLabel: '식음료 테마',
-      title: '오후 간식 타임 개시',
-      effectLabel: '식음료 테마 급등 우세',
+      id: 'crypto_inflow',
+      theme: 'crypto',
+      themeLabel: '디지털자산 테마',
+      title: '주요 거래소 대형 자금 유입',
+      effectLabel: '디지털자산 상승 우세',
       driftBias: 0.004,
       volMult: 1.3
     },
     {
-      id: 'commute_rain',
-      theme: 'commute',
-      themeLabel: '일상·통근 테마',
-      title: '갑작스런 소나기 예보',
-      effectLabel: '일상·통근 변동성 폭발',
+      id: 'bigtech_caution',
+      theme: 'bigtech',
+      themeLabel: '빅테크·모빌 테마',
+      title: '글로벌 수급 불안 확대',
+      effectLabel: '빅테크·모빌 하락 우세',
+      driftBias: -0.0035,
+      volMult: 1.35
+    },
+    {
+      id: 'commodity_safe',
+      theme: 'commodity',
+      themeLabel: '실물·에너지 테마',
+      title: '안전자산 선호 확산',
+      effectLabel: '실물·에너지 상승 우세',
+      driftBias: 0.004,
+      volMult: 1.3
+    },
+    {
+      id: 'platform_earnings',
+      theme: 'platform',
+      themeLabel: '국내 플랫폼 테마',
+      title: '국내 플랫폼 실적 경계감',
+      effectLabel: '국내 플랫폼 하락 우세',
       driftBias: -0.0035,
       volMult: 1.35
     },
@@ -404,8 +423,8 @@ const GLOBAL_COPY: AppCopy = {
       id: 'market_vol',
       theme: 'all',
       themeLabel: '전 종목',
-      title: '전체 과열 변동성 경보',
-      effectLabel: '전 종목 흔들림 확대',
+      title: '단기 수급 쏠림 경보',
+      effectLabel: '전 종목 변동성 확대',
       driftBias: 0,
       volMult: 1.35
     }

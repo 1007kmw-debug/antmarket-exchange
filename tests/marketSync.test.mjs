@@ -127,8 +127,8 @@ test('applyMarketSnapshot and applyRoomSnapshot sync coins, graveyard, and candl
       graveyard: [
         {
           coinId: 'mint',
-          ticker: 'MINT',
-          name: '민초단',
+          ticker: 'KKON',
+          name: '카카온',
           season: 1,
           peakPrice: 3200,
           lastTradingPrice: 2100,
@@ -272,8 +272,8 @@ test('applyRoomDelisted settles long+SL defense, long loss, and frozen short pay
     mDef,
     {
       coinId: 'mon',
-      ticker: 'MON',
-      name: '월요일삭제',
+      ticker: 'SMSN',
+      name: '삼선전자',
       roundNum: 1,
       delistedAt: serverNow,
       relistAt: serverNow + 18_000,
@@ -301,8 +301,8 @@ test('applyRoomDelisted settles long+SL defense, long loss, and frozen short pay
     mLong,
     {
       coinId: 'mon',
-      ticker: 'MON',
-      name: '월요일삭제',
+      ticker: 'SMSN',
+      name: '삼선전자',
       roundNum: 1,
       delistedAt: serverNow,
       relistAt: serverNow + 18_000,
@@ -328,8 +328,8 @@ test('applyRoomDelisted settles long+SL defense, long loss, and frozen short pay
     mShort,
     {
       coinId: 'mon',
-      ticker: 'MON',
-      name: '월요일삭제',
+      ticker: 'SMSN',
+      name: '삼선전자',
       roundNum: 1,
       delistedAt: serverNow,
       relistAt: serverNow + 18_000,
@@ -535,8 +535,8 @@ test('server pools sync directly without double-counting and serverAuthoritative
     market,
     {
       coinId: 'mon',
-      ticker: 'MON',
-      name: '월요일삭제',
+      ticker: 'SMSN',
+      name: '삼선전자',
       roundNum: 1,
       delistedAt: serverNow + 4000,
       relistAt: serverNow + 22_000,

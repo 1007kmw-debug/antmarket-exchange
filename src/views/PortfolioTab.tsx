@@ -10,6 +10,7 @@ import {
   formatSignedPercent
 } from '../currency'
 import { formatSignedBean } from '../uiFormat'
+import { AssetBadge } from '../Icons'
 
 type Props = {
   m: MarketState
@@ -136,9 +137,10 @@ export function PortfolioTab({
                 onClick={() => openRoom(coin.id)}
               >
                 <div className="open-pos-head">
-                  <strong>
-                    {coin.emoji} {coin.name}
-                    <span className={`hold-dot ${pos.side}`} style={{ marginLeft: 5 }}>
+                  <strong className="asset-badge-inline">
+                    <AssetBadge coin={coin} size={16} />
+                    <span>{coin.name}</span>
+                    <span className={`hold-dot ${pos.side}`}>
                       {pos.side === 'long' ? '롱' : '공매도'} {pos.leverage}배
                     </span>
                   </strong>

@@ -134,6 +134,29 @@ button {
   white-space: nowrap;
 }
 
+.asset-badge {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 7px;
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--asset-accent, #64748b) 82%, #ffffff);
+  background: color-mix(in srgb, var(--asset-accent, #64748b) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--asset-accent, #64748b) 42%, transparent);
+}
+
+[data-theme='light'] .asset-badge {
+  color: color-mix(in srgb, var(--asset-accent, #475569) 88%, #0f172a);
+  background: color-mix(in srgb, var(--asset-accent, #475569) 12%, #ffffff);
+  border-color: color-mix(in srgb, var(--asset-accent, #475569) 34%, transparent);
+}
+
+.asset-badge-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
 .color-up { color: var(--up-text); }
 .color-down { color: var(--down-text); }
 .color-gold { color: var(--brand-gold); }

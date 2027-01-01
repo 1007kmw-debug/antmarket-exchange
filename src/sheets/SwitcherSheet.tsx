@@ -1,7 +1,7 @@
 import { type MarketState } from '../engine'
 import { formatPriceBean, formatSignedPercent } from '../currency'
 import { getRoomLivePrice } from '../chartUtils'
-import { StarIcon } from '../Icons'
+import { AssetBadge, StarIcon } from '../Icons'
 import { BottomSheet } from './BottomSheet'
 
 type Props = {
@@ -67,7 +67,9 @@ export function SwitcherSheet({
                 >
                   <StarIcon filled={isFav} size={14} />
                 </button>
-                <span className="switcher-emoji">{coin.emoji}</span>
+                <span className="switcher-emoji">
+                  <AssetBadge coin={coin} size={20} />
+                </span>
                 <div className="switcher-name-col">
                   <div className="switcher-name">
                     <span className="switcher-name-text">{coin.name}</span>

@@ -1,5 +1,5 @@
 import { COIN_BY_ID } from '../src/coins.ts'
-import type { CopyMode } from '../src/copy.ts'
+import { COPY, type CopyMode } from '../src/copy.ts'
 import { getRoomLivePrice } from '../src/chartUtils.ts'
 import {
   MAX_CANDLES,
@@ -169,20 +169,76 @@ export function validateChatMessage(
   return { ok: true, text: normalized }
 }
 
+const LEGACY_EVENT_INDEX: Record<string, number> = {
+  office_lunch: 0,
+  food_snack: 1,
+  commute_rain: 2,
+  market_vol: 5
+}
+
+export function resolveCurrentGlobalEvent(
+  event: ActiveGlobalEvent | null
+): ActiveGlobalEvent | null {
+  if (!event) return null
+  const byId = COPY.globalEvents.find(tpl => tpl.id === event.id)
+  const legacyIdx = LEGACY_EVENT_INDEX[event.id]
+  const tpl = byId ?? (legacyIdx !== undefined ? COPY.globalEvents[legacyIdx] : undefined)
+  if (!tpl) return event
+  return {
+    ...event,
+    id: tpl.id,
+    theme: tpl.theme,
+    themeLabel: tpl.themeLabel,
+    title: tpl.title,
+    effectLabel: tpl.effectLabel
+  }
+}
+
+// Reconcile display-only catalog metadata on restored DO checkpoints without
+// touching prices, candles, round numbers, timers, pools, positions, or RNG state.
+export function reconcileMarketCatalog(market: MarketState): void {
+  market.activeCoins = market.activeCoins.map(c => COIN_BY_ID[c.id] ?? c)
+  market.upcoming = market.upcoming.map(u => {
+    const fresh = COIN_BY_ID[u.id]
+    return fresh ? { ...fresh, replaces: u.replaces, at: u.at } : u
+  })
+  market.graveyard = market.graveyard.map(g => {
+    const fresh = COIN_BY_ID[g.coinId]
+    return fresh ? { ...g, name: fresh.name, ticker: fresh.ticker } : g
+  })
+  market.activeEvent = resolveCurrentGlobalEvent(market.activeEvent)
+  for (const [coinId, room] of Object.entries(market.rooms)) {
+    const coin = COIN_BY_ID[coinId]
+    if (!coin) continue
+    if (!coin.rumors.includes(room.rumor)) {
+      room.rumor = coin.rumors[0] ?? room.rumor
+    }
+    if (room.rugReason && !coin.rugReasons.includes(room.rugReason)) {
+      room.rugReason = coin.rugReasons[0] ?? room.rugReason
+    }
+    for (const item of room.feed) {
+      if (item.kind === 'rumor' && !coin.rumors.includes(item.text)) {
+        item.text = coin.rumors[0] ?? item.text
+      }
+    }
+  }
+}
+
 function serializeGlobalEvent(
   event: ActiveGlobalEvent | null,
   marketNowSec: number,
   serverTimeMs: number
 ): PublicGlobalEventDto | null {
-  if (!event) return null
+  const current = resolveCurrentGlobalEvent(event)
+  if (!current) return null
   return {
-    id: event.id,
-    theme: event.theme,
-    themeLabel: event.themeLabel,
-    title: event.title,
-    effectLabel: event.effectLabel,
-    startedAt: simSecToMs(event.startedAt, marketNowSec, serverTimeMs),
-    endsAt: simSecToMs(event.endsAt, marketNowSec, serverTimeMs)
+    id: current.id,
+    theme: current.theme,
+    themeLabel: current.themeLabel,
+    title: current.title,
+    effectLabel: current.effectLabel,
+    startedAt: simSecToMs(current.startedAt, marketNowSec, serverTimeMs),
+    endsAt: simSecToMs(current.endsAt, marketNowSec, serverTimeMs)
   }
 }
 
@@ -243,10 +299,11 @@ export function serializeGraveyardItem(
   marketNowSec: number,
   serverTimeMs: number
 ): PublicGraveyardItemDto {
+  const fresh = COIN_BY_ID[item.coinId]
   return {
     coinId: item.coinId,
-    ticker: item.ticker,
-    name: item.name,
+    ticker: fresh?.ticker ?? item.ticker,
+    name: fresh?.name ?? item.name,
     season: item.season,
     peakPrice: item.peakPrice,
     lastTradingPrice: item.lastTradingPrice,
@@ -268,21 +325,22 @@ export function serializeUpcoming(
   serverTimeMs: number
 ): PublicUpcomingCoinDto[] {
   return market.upcoming.slice(0, 2).map(u => {
+    const fresh = COIN_BY_ID[u.id] ?? u
     const replacedRoom = market.rooms[u.replaces]
     const relistAt =
       replacedRoom && replacedRoom.status === 'delisted' && replacedRoom.relistAt !== null
         ? simSecToMs(replacedRoom.relistAt, market.nowSec, serverTimeMs)
         : null
     return {
-      id: u.id,
-      ticker: u.ticker,
-      name: u.name,
-      emoji: u.emoji,
-      risk: u.risk,
-      riskLabel: u.riskLabel,
-      theme: u.theme,
+      id: fresh.id,
+      ticker: fresh.ticker,
+      name: fresh.name,
+      emoji: fresh.emoji,
+      risk: fresh.risk,
+      riskLabel: fresh.riskLabel,
+      theme: fresh.theme,
       replaces: u.replaces,
-      rumor: u.rumors[0] ?? '',
+      rumor: fresh.rumors[0] ?? '',
       relistAt
     }
   })
@@ -534,6 +592,7 @@ export class MarketHub {
         this.dynamics.restore(saved?.dynamics)
         if (saved && (this.trading.active || saved.dynamics)) {
           Object.assign(this.market, saved.market)
+          reconcileMarketCatalog(this.market)
           this.seq = saved.seq
           this.seedFeedCursors()
           await this.trading.replay(this.dynamics.snapshot.cursor)

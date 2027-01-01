@@ -1,3 +1,5 @@
+import type { CSSProperties } from 'react'
+import type { CoinDef } from './coins'
 import type { TradeSide } from './engine'
 
 export function AntLogoIcon({ size = 18 }: { size?: number }) {
@@ -297,6 +299,63 @@ export function AvatarBadge({
       aria-hidden="true"
     >
       {letter}
+    </span>
+  )
+}
+
+export function AssetBadge({
+  coin,
+  size = 24
+}: {
+  coin: Pick<CoinDef, 'ticker' | 'theme' | 'badgeColor'>
+  size?: number
+}) {
+  const iconSize = Math.max(10, Math.round(size * 0.62))
+  const style = {
+    width: size,
+    height: size,
+    '--asset-accent': coin.badgeColor
+  } as CSSProperties
+
+  return (
+    <span className={`asset-badge theme-${coin.theme}`} style={style} aria-hidden="true">
+      <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none">
+        {coin.theme === 'semi' && (
+          <>
+            <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" fillOpacity="0.24" stroke="currentColor" strokeWidth="1.9" />
+            <path d="M10 4V7M14 4V7M10 17V20M14 17V20M4 10H7M4 14H7M17 10H20M17 14H20" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+            <circle cx="12" cy="12" r="1.8" fill="currentColor" />
+          </>
+        )}
+        {coin.theme === 'bigtech' && (
+          <>
+            <circle cx="12" cy="12" r="6.8" fill="currentColor" fillOpacity="0.16" stroke="currentColor" strokeWidth="1.8" />
+            <ellipse cx="12" cy="12" rx="9.5" ry="3.7" transform="rotate(-24 12 12)" stroke="currentColor" strokeWidth="1.7" />
+            <circle cx="18.2" cy="9.2" r="1.5" fill="currentColor" />
+          </>
+        )}
+        {coin.theme === 'platform' && (
+          <>
+            <path d="M6.8 16.5L12 6.8L17.2 16.5H6.8Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+            <circle cx="12" cy="6.8" r="2.6" fill="currentColor" fillOpacity="0.28" stroke="currentColor" strokeWidth="1.7" />
+            <circle cx="6.8" cy="16.5" r="2.4" fill="currentColor" fillOpacity="0.28" stroke="currentColor" strokeWidth="1.7" />
+            <circle cx="17.2" cy="16.5" r="2.4" fill="currentColor" fillOpacity="0.28" stroke="currentColor" strokeWidth="1.7" />
+          </>
+        )}
+        {coin.theme === 'crypto' && (
+          <>
+            <polygon points="12,3.2 19.6,7.6 19.6,16.4 12,20.8 4.4,16.4 4.4,7.6" fill="currentColor" fillOpacity="0.16" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+            <polygon points="12,7.5 16.2,12 12,16.5 7.8,12" fill="currentColor" fillOpacity="0.34" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+          </>
+        )}
+        {coin.theme === 'commodity' && (
+          <>
+            <polygon points="7.5,6.5 16.5,6.5 18.2,11 5.8,11" fill="currentColor" fillOpacity="0.28" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+            <polygon points="4.5,13 11.2,13 12.2,17.8 3.5,17.8" fill="currentColor" fillOpacity="0.22" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+            <polygon points="12.8,13 19.5,13 20.5,17.8 11.8,17.8" fill="currentColor" fillOpacity="0.22" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+          </>
+        )}
+      </svg>
     </span>
   )
 }

@@ -1,4 +1,5 @@
 import { type CoinDef } from '../coins'
+import { AssetBadge } from '../Icons'
 
 import type { ReactNode } from 'react'
 
@@ -33,7 +34,7 @@ export function SheetTitle({ coin, title, detail }: { coin: CoinDef; title: stri
   return (
     <div className="sheet-title-block">
       <span className="sheet-coin-chip">
-        <span>{coin.emoji}</span>
+        <AssetBadge coin={coin} size={18} />
         <span className="sheet-coin-name">{coin.name}</span>
         <span className="sheet-coin-ticker">{detail ?? coin.ticker}</span>
       </span>

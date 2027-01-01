@@ -3,6 +3,7 @@ import { CURRENCY_UNIT, formatBean, formatPriceBean } from '../currency'
 import { type LiquidationNotice } from '../liquidationPopup'
 import { formatChatTimeHHMM } from '../marketSync'
 import { formatSignedBean } from '../uiFormat'
+import { AssetBadge } from '../Icons'
 import { BottomSheet } from './BottomSheet'
 
 type Props = {
@@ -40,8 +41,9 @@ export function LiquidationDetailSheet({
       <div className="liq-detail-grid tabular">
         <div className="liq-detail-row">
           <span>종목</span>
-          <strong>
-            {coin ? `${coin.emoji} ${coin.name}` : notice.coinName}
+          <strong className="asset-badge-inline">
+            {coin && <AssetBadge coin={coin} size={16} />}
+            <span>{coin ? coin.name : notice.coinName}</span>
             {coin && <span className="muted-text liq-detail-ticker">{coin.ticker}</span>}
           </strong>
         </div>

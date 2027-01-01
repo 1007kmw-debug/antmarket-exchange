@@ -91,10 +91,14 @@ export function resolveNoticeDirection(
   if (event.driftBias < -0.0005) return 'down'
 
   const combined = `${event.title} ${event.effectLabel}`
-  if (event.id === 'commute_rain' || /하락|약세|악재|조정|매도|소나기/.test(combined)) {
+  if (
+    event.id === 'bigtech_caution' ||
+    event.id === 'platform_earnings' ||
+    /하락|약세|악재|조정|매도|불안|경계/.test(combined)
+  ) {
     return 'down'
   }
-  if (/상승|강세|호재|반등|매수/.test(combined)) {
+  if (/상승|강세|호재|반등|유입|선호/.test(combined)) {
     return 'up'
   }
   return 'neutral'

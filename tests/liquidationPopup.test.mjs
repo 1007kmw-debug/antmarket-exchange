@@ -12,7 +12,7 @@ import {
 } from '../src/liquidationPopup.ts'
 import { createReceiptDeduper } from '../src/tradingAdapter.ts'
 
-const coinNameOf = id => (id === 'mon' ? '월요일삭제' : id)
+const coinNameOf = id => (id === 'mon' ? '삼선전자' : id)
 
 test('buildLiquidationNoticeFromReceipt accepts liquidation only', () => {
   const now = 1_700_000_000_000
@@ -34,7 +34,7 @@ test('buildLiquidationNoticeFromReceipt accepts liquidation only', () => {
   const notice = buildLiquidationNoticeFromReceipt(baseReceipt, coinNameOf, now)
   assert.ok(notice)
   assert.equal(notice.dedupKey, 'receipt:r-liq-1')
-  assert.equal(notice.coinName, '월요일삭제')
+  assert.equal(notice.coinName, '삼선전자')
   assert.equal(notice.side, 'short')
   assert.equal(notice.leverage, 10)
   assert.equal(notice.pnl, -500_000)
@@ -92,12 +92,12 @@ test('formatLiquidationNoticeText produces clean dry copy with no banned terms o
     1000
   )
   const { headline, subline } = formatLiquidationNoticeText(notice)
-  assert.equal(headline, '월요일삭제 · 롱 5배 · -300,000콩')
+  assert.equal(headline, '삼선전자 · 롱 5배 · -300,000콩')
   assert.equal(subline, '청산가 840.0콩')
   assert.doesNotMatch(headline + ' ' + subline, /!|💥|⚠|KRW|배팅|한강|러그풀|먹튀|[\d,]+\s*원/u)
 
   const noLev = formatLiquidationNoticeText({ ...notice, leverage: null, price: null })
-  assert.equal(noLev.headline, '월요일삭제 · 롱 · -300,000콩')
+  assert.equal(noLev.headline, '삼선전자 · 롱 · -300,000콩')
   assert.equal(noLev.subline, null)
   assert.doesNotMatch(noLev.headline, /undefined|null/)
 })
