@@ -134,6 +134,7 @@ function toCoinDef(dto: PublicCoinSummaryDto): CoinDef {
     badgeColor: dto.badgeColor,
     emoji: dto.emoji,
     basePrice: dto.basePrice,
+    delistable: dto.delistable,
     risk: dto.risk,
     theme: dto.theme,
     riskLabel: dto.riskLabel,
@@ -255,6 +256,7 @@ function toUpcomingCoin(
     badgeColor: '#64748b',
     emoji: dto.emoji,
     basePrice: 1000,
+    delistable: dto.delistable,
     risk: dto.risk,
     theme: dto.theme,
     riskLabel: dto.riskLabel,
@@ -444,8 +446,9 @@ export function applyMarketSnapshot(
 
   const existingByKey = new Map<string, Delisting>()
   for (const g of market.graveyard) existingByKey.set(`${g.coinId}-${g.season}`, g)
+  market.archivedCount = payload.archivedCount ?? 0
   market.graveyard = payload.graveyard
-    .slice(0, MAX_GRAVEYARD)
+    .slice(0, MAX_GRAVEYARD + market.archivedCount)
     .map(g => toGraveyardItem(g, market.nowSec, serverTimeMs, existingByKey.get(`${g.coinId}-${g.season}`)))
 
   market.upcoming = payload.upcoming.map(u => toUpcomingCoin(u, market.nowSec, serverTimeMs))
@@ -881,7 +884,7 @@ export function applyRoomDelisted(
     market.graveyard[existingIdx] = settlement
   } else {
     market.graveyard.unshift(settlement)
-    if (market.graveyard.length > MAX_GRAVEYARD) market.graveyard.length = MAX_GRAVEYARD
+    if (market.graveyard.length > MAX_GRAVEYARD + (market.archivedCount ?? 0)) market.graveyard.splice(MAX_GRAVEYARD, 1)
   }
 
   pushNotification(market, {

@@ -4,7 +4,6 @@ import {
   COUNTDOWN_SEC,
   INITIAL_SEED,
   calcPositionValue,
-  countTradableCoins,
   type MarketState
 } from '../engine'
 import { CURRENCY_UNIT, formatBean, formatPriceBean, formatSignedPercent } from '../currency'
@@ -124,8 +123,7 @@ export function MarketTab({
     if (sort === 'hot') {
       arr.sort((a, b) => (m.rooms[b.id]?.mult ?? 0) - (m.rooms[a.id]?.mult ?? 0))
     } else if (sort === 'risk') {
-      const rank = { high: 3, mid: 2, low: 1 }
-      arr.sort((a, b) => rank[b.risk] - rank[a.risk])
+      return arr.filter(c => c.risk === 'high')
     } else if (sort === 'holding') {
       return arr.filter(c => !!m.player.positions[c.id])
     }
@@ -284,7 +282,7 @@ export function MarketTab({
           className={`subtab-btn${marketSubTab === 'active' ? ' active' : ''}`}
           onClick={() => setMarketSubTab('active')}
         >
-          거래 가능({countTradableCoins(m)})
+          상장 종목({m.activeCoins.length})
         </button>
         <button
           type="button"
@@ -358,7 +356,6 @@ export function MarketTab({
                     ? ((calcPositionValue(pos, room.mult) - pos.stake) / Math.max(1, pos.stake)) * 100
                     : 0
                 const relistLeft = Math.max(0, Math.ceil((room.relistAt ?? m.nowSec) - m.nowSec))
-                const replaceLabel = room.nextCoinId === coin.id ? '재상장' : '교체'
 
                 return (
                   <div
@@ -390,9 +387,10 @@ export function MarketTab({
                       <div className="coin-names">
                         <div className="coin-name">
                           <span className="coin-name-text">{coin.name}</span>
-                          <span className="season-ver-badge tabular" aria-label={`시즌 ${room.roundNum}`}>
+                          {coin.delistable && <span className="hero-ticker">{coin.ticker}</span>}
+                          {coin.delistable && <span className="season-ver-badge tabular" aria-label={`시즌 ${room.roundNum}`}>
                             {room.roundNum}.0
-                          </span>
+                          </span>}
                           {pos && (
                             <span className={`hold-dot ${pos.side}`}>
                               {pos.side === 'long' ? '롱' : '공매도'} {pos.leverage}배{' '}
@@ -402,7 +400,7 @@ export function MarketTab({
                         </div>
                         <div className="coin-sub">
                           <span className="coin-sub-meta">
-                            {coin.ticker} · {coin.riskLabel}
+                            {coin.delistable ? <span className="ultra-warning">초고위험 · 상폐 주의</span> : `${coin.ticker} · ${coin.riskLabel}`}
                           </span>
                           {isEventMatch && (
                             <span className="theme-event-tag">
@@ -436,7 +434,7 @@ export function MarketTab({
                     <div className="chg-col tabular">
                       {isDelisted ? (
                         <span className="chg-pill delisted">
-                          거래정지 · {relistLeft}초 후 {replaceLabel}
+                          정지 · {relistLeft}초
                         </span>
                       ) : room.phase === 'countdown' ? (
                         <span className="chg-pill wait">
@@ -476,9 +474,9 @@ export function MarketTab({
                     <strong className="graveyard-title">
                       {def && <AssetBadge coin={def} size={18} />}
                       <span>{g.name}</span>
-                      <span className="season-ver-badge tabular" aria-label={`시즌 ${g.season}`}>
+                      {def?.delistable && <span className="season-ver-badge tabular" aria-label={`시즌 ${g.season}`}>
                         {g.season}.0
-                      </span>
+                      </span>}
                       <span className="muted-text graveyard-ticker">{g.ticker}</span>
                     </strong>
                   </div>
@@ -549,7 +547,7 @@ export function MarketTab({
             })
           )}
           <div className="market-hint">
-            상장 예정 종목은 기존 슬롯이 상장폐지된 뒤 18초 정리 시간을 거쳐 자동 개장됩니다.
+            초고위험 4종만 순환합니다. 거래 정지 18초 후 대기 순서대로 상장됩니다.
           </div>
         </div>
       )}

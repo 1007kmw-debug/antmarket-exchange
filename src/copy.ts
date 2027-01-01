@@ -106,7 +106,7 @@ const TOSS_COPY: AppCopy = {
   paidNewsShort: [
     '단기 급등 후 대량 차익 실현 물량 포착',
     '거래량 둔화 및 변동성 경고 확산',
-    '상장폐지 위험 구간 근접 주의보'
+    '급락 위험 구간 근접 주의보'
   ],
   paidBroadcastLabel: (cost: string) => `속보 띄우기 ${cost}`,
   paidBroadcastShortage: (cost: string) => `속보를 띄우려면 ${cost}이 필요합니다`,
@@ -266,10 +266,10 @@ const GLOBAL_COPY: AppCopy = {
   pageTitle: '개미비트 · SIM — 모의 자산 차트 게임',
   riskAwareness: '과열 구간 추격 진입은 손실이 빠릅니다. 미리 손절(SL) 기준을 세워보세요.',
   disclaimer: '실제 화폐·가상자산과 무관한 무료 모의 게임입니다.',
-  longShills: ['화성 간다!!', '지금 팔면 흑우', '아직 저점임ㅋㅋ', '끝까지 존버!!'],
-  shortShills: ['곧 상폐임ㅋㅋ', '고점 과열각', '차익 실현 시작', '급락 주의보'],
+  longShills: ['화성 간다!!', '아직 상승 중', '아직 저점임ㅋㅋ', '끝까지 존버!!'],
+  shortShills: ['급락 주의ㅋㅋ', '고점 과열각', '차익 실현 시작', '급락 주의보'],
   botLongChats: ['화성 간다!! 아직 저점', '이거 진짜 간다ㅋㅋ', '눌림목 매수 찬스!', '지금 팔면 아쉬울걸'],
-  botShortChats: ['곧 상폐임ㅋㅋ', '고점 냄새 나는데?', '차익 실현 구간!', '단기 급등 부담되네요'],
+  botShortChats: ['급락 주의ㅋㅋ', '고점 냄새 나는데?', '차익 실현 구간!', '단기 급등 부담되네요'],
   paidNewsLong: [
     '글로벌 거래소 상장 임박설 유포 중',
     `기관 500억${CURRENCY_UNIT} 몰래 매집 중이라 주장`,
@@ -278,9 +278,9 @@ const GLOBAL_COPY: AppCopy = {
   paidNewsShort: [
     '대량 매도 물량 출회 소식 확산',
     '거래량 급감·유의종목 지정설 유포 중',
-    '내일 아침 상장폐지 심사설 배포'
+    '내일 아침 급락 가능성 경고'
   ],
-  paidBroadcastLabel: (cost: string) => `찌라시 ${cost}`,
+  paidBroadcastLabel: (cost: string) => `소식 공유 ${cost}`,
   paidBroadcastShortage: (cost: string) => `보유 ${cost}이 필요합니다`,
   longBtn: '떡상 매수 (LONG)',
   longEntrySub: '현재가 추격 진입',
@@ -310,7 +310,7 @@ const GLOBAL_COPY: AppCopy = {
     bankruptFrequent: '파산 구제 단골',
     chaebol: '개미비트 재벌',
     whale: '여의도 큰손 세력',
-    highMult: '화성 원정대장',
+    highMult: '화성 탐험대장',
     betraySingle: '0.5초 탈출 장인',
     winStreak: '강철 멘탈 승부사',
     bankruptOnce: '단기 알바 복구러',

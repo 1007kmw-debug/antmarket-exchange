@@ -187,7 +187,7 @@ export function PositionTab({
                 ]
                   .filter(Boolean)
                   .join(' · ')
-              : '원하는 가격에 자동 익절·손절 설정'}
+              : '지정가로 자동 익절·손절 설정'}
           </span>
         </div>
         <span className="row-chevron">›</span>

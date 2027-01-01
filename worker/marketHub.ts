@@ -4,6 +4,7 @@ import { getRoomLivePrice } from '../src/chartUtils.ts'
 import {
   MAX_CANDLES,
   createMarket,
+  upgradeListings,
   stepMarket,
   type ActiveGlobalEvent,
   type Delisting,
@@ -337,6 +338,7 @@ export function serializeUpcoming(
       ticker: fresh.ticker,
       name: fresh.name,
       emoji: fresh.emoji,
+      delistable: fresh.delistable,
       risk: fresh.risk,
       riskLabel: fresh.riskLabel,
       theme: fresh.theme,
@@ -366,6 +368,7 @@ export function serializeCoinSummary(
     emoji: coin.emoji,
     tag: coin.tag,
     badgeColor: coin.badgeColor,
+    delistable: coin.delistable,
     risk: coin.risk,
     riskLabel: coin.riskLabel,
     theme: coin.theme,
@@ -410,7 +413,8 @@ export function serializeMarketSnapshot(
   }
   return {
     coins,
-    graveyard: market.graveyard.slice(0, 30).map(g => serializeGraveyardItem(g, market.nowSec, serverTimeMs)),
+    archivedCount: market.archivedCount,
+    graveyard: market.graveyard.map(g => serializeGraveyardItem(g, market.nowSec, serverTimeMs)),
     upcoming: serializeUpcoming(market, serverTimeMs),
     activeEvent: serializeGlobalEvent(market.activeEvent, market.nowSec, serverTimeMs),
     hanRiverQueue: market.hanRiverQueue
@@ -471,7 +475,7 @@ export class MarketHub {
     this.createUpgradeResponse =
       options.createUpgradeResponse ??
       (client => new Response(null, { status: 101, webSocket: client } as ResponseInit))
-    this.market = createMarket('시장', this.random)
+    this.market = createMarket('시장', this.random, 'ultra-only')
     this.trading = new Trading(env.DB, this.market, this.now, (user, update) => {
       for (const ws of this.ctx.getWebSockets()) {
         if (this.getAttachment(ws)?.userId === user) this.send(ws, this.envelope('portfolio.update', update))
@@ -591,16 +595,26 @@ export class MarketHub {
         await this.trading.restore()
         if (this.trading.active && !saved) throw new Error('Missing trading checkpoint')
         this.dynamics.restore(saved?.dynamics)
-        if (saved && (this.trading.active || saved.dynamics)) {
+        if (saved) {
           Object.assign(this.market, saved.market)
           reconcileMarketCatalog(this.market)
+          const migrating = saved.market.delistPolicy !== 'ultra-only'
+          if (migrating) upgradeListings(this.market, this.random)
           this.seq = saved.seq
           this.seedFeedCursors()
           await this.trading.replay(this.dynamics.snapshot.cursor)
           // Already committed exits have no matching open position ID.
           await this.trading.settle(saved.pending)
+          if (migrating) {
+            // Older checkpoints may not have recorded a pending exit before a halt.
+            // Settle only leftover halted positions before the first relist substep.
+            const remaining = new Map<string, Exit>()
+            this.trading.evaluate(remaining)
+            await this.trading.settle([...remaining.values()].filter(e =>
+              this.market.rooms[e.coin].status === 'delisted'))
+          }
           await settleSurvivors(this.env.DB, saved.halts ?? [])
-          if (saved.halts?.length) await this.checkpoint([])
+          if (migrating || saved.halts?.length) await this.checkpoint([])
         }
         this.loaded = true
       }
@@ -876,7 +890,7 @@ export class MarketHub {
     }
 
     this.seq += 1
-    if (this.trading.active || persistEffects || pending.size || halts.length) await this.checkpoint([])
+    if (this.trading.active || persistEffects || pending.size || pendingEvents.length) await this.checkpoint([])
     for (const ws of sockets) {
       const att = this.getAttachment(ws)
       const subId = att?.subscribedCoinId ?? null

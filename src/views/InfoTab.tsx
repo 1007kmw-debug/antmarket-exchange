@@ -69,7 +69,7 @@ export function InfoTab({
                   <strong>{formatPriceBean(base)}</strong>
                 </div>
                 <div className="stat-cell">
-                  <span>참여 인원</span>
+                  <span>참여자</span>
                   <strong>{selectedRoom.riders}명</strong>
                 </div>
                 <div className="stat-cell">
@@ -117,7 +117,8 @@ export function InfoTab({
               </div>
               <p>{COPY.riskAwareness}</p>
               <p className="muted-text">
-                1배 롱은 가격 청산선이 없으며(상폐 시 전액 손실), 1배 공매도는 +30% 도달 즉시 전액 손실입니다. 3·5·10·20배는 평균 진입가 대비 28·16·8·4% 불리하게 움직이면 강제 청산됩니다. 상장폐지 시 미청산 공매도는 마지막 정상 거래가로 동결 정산되며 보너스는 없습니다. 롱 손절(SL)은 상폐 시 설정가의 97%로 정산되며, 청산선에 닿으면 전액 손실이 발생할 수 있습니다.
+                {selectedCoin.delistable ? '초고위험 · 상폐 주의. ' : '상시 상장 종목입니다. '}1배 롱은 가격 청산선이 없으며, 1배 공매도는 +30% 도달 즉시 전액 손실입니다. 3·5·10·20배는 평균 진입가 대비 28·16·8·4% 불리하게 움직이면 강제 청산됩니다.
+                {selectedCoin.delistable && '상장폐지 시 미청산 공매도는 마지막 정상 거래가로 동결 정산되며 보너스는 없습니다. 롱 손절(SL)은 상폐 시 설정가의 97%로 정산되며, 청산선에 닿으면 전액 손실이 발생할 수 있습니다.'}
               </p>
             </div>
           </>

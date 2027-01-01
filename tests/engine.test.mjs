@@ -971,3 +971,51 @@ test('enterPosition accepts exactStake within balance limits and computes levera
   assert.equal(pos.quantity, (50_000 * 5) / 1000)
   assert.equal(pos.liquidationPrice, 840)
 })
+
+test('ultra-only keeps 20 permanent assets bounded and rotates two slots FIFO for an hour', () => {
+  let seed = 17
+  const rng = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32
+  const m = createMarket('test', rng, 'ultra-only')
+  const ultra = ['alarmx','fiveleft','latebus','teamdue']
+  const core = COIN_POOL.filter(c => !c.delistable)
+  assert.deepEqual(COIN_POOL.filter(c => c.delistable).map(c => c.id).sort(), ultra)
+  assert.deepEqual(['low','mid','high'].map(r => core.filter(c => c.risk === r).length), [8,8,4])
+  assert.deepEqual(core.filter(c => c.risk === 'high').map(c => c.id).sort(), ['mars','pantry','seatdash','tang'])
+  for (const c of core) Object.assign(m.rooms[c.id], { rugAtSec: 0, sellPressure: 1 })
+  for (let i = 0; i < 36000; i++) {
+    const front = m.upcoming[0].id
+    const before = m.activeCoins
+    const events = stepMarket(m, 0.1, rng)
+    if (m.activeCoins !== before) assert.ok(m.rooms[front])
+    for (const e of events) if (e.kind === 'rug') assert.ok(ultra.includes(e.coinId))
+    for (const c of core) {
+      const room = m.rooms[c.id]
+      assert.ok(room.status === 'active' && room.roundNum === 1 && room.relistAt === null)
+      assert.ok(room.mult >= 0.1 && room.mult <= 10 && Number.isFinite(room.candles.at(-1).close))
+    }
+    assert.equal(m.activeCoins.length, 22)
+    assert.equal(m.upcoming.length, 2)
+    assert.equal(new Set([...m.activeCoins, ...m.upcoming].map(c => c.id)).size, 24)
+    assert.ok(m.upcoming.every(c => c.delistable && ultra.includes(c.replaces)))
+  }
+  assert.ok(ultra.every(id => m.seasons[id] > 10))
+  assert.ok(m.graveyard.every(g => ultra.includes(g.coinId)))
+})
+
+test('permanent assets keep liquidation and limit prices across extreme shocks', () => {
+  for (const shock of [-1000, 1000, NaN]) {
+    const m = createMarket('test', () => 0.5, 'ultra-only')
+    enterPosition(m, 'mon', 'long', 0.25, 20)
+    enterPosition(m, 'mars', 'long', 0.25, 1)
+    assert.ok(setPositionOrders(m, 'mars', { takeProfitPrice: 11000, stopLossPrice: 9000 }).ok)
+    const events = stepMarket(m, 0.1, () => 0.5, r =>
+      ['mon','mars'].includes(r.coinId) ? { logShock: shock } : undefined)
+    assert.equal(m.rooms.mon.mult, shock < 0 ? 0.1 : shock > 0 ? 10 : 1)
+    assert.equal(events.some(e => e.kind === 'liquidation' && e.coinId === 'mon'), shock < 0)
+    if (Number.isFinite(shock)) {
+      assert.equal(m.player.positions.mars, undefined)
+      assert.equal(m.player.tradeLog.find(l => l.coinId === 'mars').exitMult, shock < 0 ? 0.9 : 1.1)
+    }
+    assert.ok(Number.isFinite(m.player.cash))
+  }
+})

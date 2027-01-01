@@ -73,9 +73,9 @@ export function SwitcherSheet({
                 <div className="switcher-name-col">
                   <div className="switcher-name">
                     <span className="switcher-name-text">{coin.name}</span>
-                    <span className="season-ver-badge tabular" aria-label={`시즌 ${room.roundNum}`}>
+                    {coin.delistable && <span className="season-ver-badge tabular" aria-label={`시즌 ${room.roundNum}`}>
                       {room.roundNum}.0
-                    </span>
+                    </span>}
                     <span className="hero-ticker">{coin.ticker}</span>
                     {pos && (
                       <span className={`hold-dot ${pos.side}`}>
@@ -83,10 +83,11 @@ export function SwitcherSheet({
                       </span>
                     )}
                   </div>
+                  {coin.delistable && <span className="ultra-warning">초고위험 · 상폐 주의</span>}
                 </div>
                 <div className="switcher-price-col tabular">
                   {isDelisted ? (
-                    <span className="chg-pill delisted">정지 · {leftSec}s</span>
+                    <span className="chg-pill delisted">정지 · {leftSec}초</span>
                   ) : (
                     <>
                       <span className="switcher-price">{formatPriceBean(lp)}</span>

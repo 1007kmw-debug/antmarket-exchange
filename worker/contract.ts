@@ -180,6 +180,7 @@ export type PublicCoinSummaryDto = {
   emoji: string
   tag: string
   badgeColor: string
+  delistable: boolean
   risk: PublicRisk
   riskLabel: string
   theme: PublicTheme
@@ -223,6 +224,7 @@ export type PublicUpcomingCoinDto = {
   ticker: string
   name: string
   emoji: string
+  delistable: boolean
   risk: PublicRisk
   riskLabel: string
   theme: PublicTheme
@@ -268,6 +270,7 @@ export type SessionReadyPayload = {
 export type MarketSnapshotPayload = {
   coins: PublicCoinSummaryDto[]
   graveyard: PublicGraveyardItemDto[]
+  archivedCount?: number
   upcoming: PublicUpcomingCoinDto[]
   activeEvent: PublicGlobalEventDto | null
   hanRiverQueue: number

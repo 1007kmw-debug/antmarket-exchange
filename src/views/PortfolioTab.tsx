@@ -148,6 +148,7 @@ export function PortfolioTab({
                     {formatSignedPercent(pct)} ({formatSignedBean(pnl)})
                   </strong>
                 </div>
+                {coin.delistable && <span className="ultra-warning">초고위험 · 상폐 주의</span>}
                 <div className="open-pos-meta">
                   <span>평단 {formatPriceBean(pos.avgEntryPrice)} · 진입 {formatBean(pos.stake)}</span>
                   <span>
@@ -223,7 +224,7 @@ export function PortfolioTab({
 
       {isServerMode ? (
         <div className="market-hint">
-          실시간 모드에서는 자산, 거래 내역, 랭킹이 서버 원장에 자동 반영됩니다.
+          실시간 모드에서는 자산, 거래 내역, 랭킹이 서버 기록에 자동 반영됩니다.
         </div>
       ) : (
         <div className="portfolio-actions">

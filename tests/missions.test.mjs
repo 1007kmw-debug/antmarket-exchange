@@ -14,7 +14,7 @@ const base = COIN_BY_ID.mon.basePrice
 const fixture = t => createFixture(t, { random: () => 0.5 })
 const mission = (state, id) => state.missions.find(m => m.id === id)
 
-async function trader(fx) {
+async function trader(fx, coinId = 'mon') {
   const user = await fx.createGuest()
   async function call(path, method, body, status = 200) {
     const res = await fx.sendApi(path, method, user.cookie, body)
@@ -26,9 +26,9 @@ async function trader(fx) {
     ...user, list: () => call('missions','GET'), wallet: () => call('portfolio','GET'),
     claim: (id, status, data) => call('missions/' + id + '/claim','POST',data,status),
     open: (opts, status) => call('orders/open','POST',
-      { coinId:'mon', side:'long', leverage:1, marginBeans:100000, ...opts },status),
-    limits: (opts, status) => call('positions/mon/tpsl','PATCH',opts,status),
-    close: (mode = 'all', idempotencyKey) => call('orders/close','POST',{ coinId:'mon',mode,idempotencyKey })
+      { coinId, side:'long', leverage:1, marginBeans:100000, ...opts },status),
+    limits: (opts, status) => call('positions/' + coinId + '/tpsl','PATCH',opts,status),
+    close: (mode = 'all', idempotencyKey) => call('orders/close','POST',{ coinId,mode,idempotencyKey })
   }
 }
 
@@ -186,12 +186,12 @@ test('only final cumulative PnL counts once, neutral holds, loss resets but comp
 test('halt awards shield, positive frozen short, prior net winners only in same season', async t => {
   const fx = fixture(t)
   const users = []
-  for (let i = 0; i < 6; i++) users.push(await trader(fx))
+  for (let i = 0; i < 6; i++) users.push(await trader(fx, 'latebus'))
   const [shield, short, loser, winner, negative, stale] = users
-  await shield.open({ slPrice:base * 0.8 })
+  await shield.open({ slPrice:COIN_BY_ID.latebus.basePrice * 0.8 })
   await short.open({ side:'short' })
   await loser.open()
-  const room = fx.hub.market.rooms.mon
+  const room = fx.hub.market.rooms.latebus
   for (const a of [winner, negative, stale]) {
     room.mult = 1
     await a.open()
@@ -216,13 +216,13 @@ test('halt awards shield, positive frozen short, prior net winners only in same 
 })
 
 test('pre-exit-only halt retries after DB failure without changing the original KST day', async t => {
-  const fx = fixture(t), a = await trader(fx)
+  const fx = fixture(t), a = await trader(fx, 'latebus')
   await fx.connectWs(a)
   const day = await a.list()
   await a.open()
-  fx.hub.market.rooms.mon.mult = 1.1
+  fx.hub.market.rooms.latebus.mult = 1.1
   await a.close()
-  fx.hub.market.rooms.mon.rugAtSec = 0
+  fx.hub.market.rooms.latebus.rugAtSec = 0
   fx.sql.exec(`CREATE TRIGGER fail BEFORE INSERT ON user_daily_missions
     WHEN NEW.mission_id='delist_survive' BEGIN SELECT RAISE(ABORT,'retry'); END`)
   await assert.rejects(fx.hub.alarm(),/retry/)
@@ -311,4 +311,24 @@ test('failed reward ledger write rolls back wallet and claim, retry credits once
   assert.equal((await a.list()).claimedCount,0)
   assert.equal((await a.claim('sl_set')).alreadyClaimed,false)
   assert.equal((await a.claim('sl_set')).alreadyClaimed,true)
+})
+
+test('each ultra asset pays delist_survive once after an actual shield settlement', async t => {
+  const fx = fixture(t)
+  for (const id of ['latebus', 'teamdue', 'fiveleft', 'alarmx']) {
+    const a = await trader(fx, id)
+    await fx.connectWs(a)
+    await a.open({ slPrice: COIN_BY_ID[id].basePrice * 0.8 })
+    const room = fx.hub.market.rooms[id]
+    room.rugAtSec = 0
+    await fx.hub.alarm()
+    assert.equal(room.status, 'delisted')
+    assert.equal(mission(await a.list(),'delist_survive').completed, true)
+    const paid = await a.claim('delist_survive')
+    assert.equal(paid.rewardBeans, 250000)
+    assert.equal(paid.alreadyClaimed, false)
+    assert.equal((await a.claim('delist_survive')).alreadyClaimed, true)
+    room.relistAt = fx.hub.market.nowSec
+    await fx.hub.alarm()
+  }
 })

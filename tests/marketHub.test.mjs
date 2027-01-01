@@ -1,7 +1,7 @@
 import test from 'node:test'
 import { LivePlayback } from '../src/livePlayback.ts'
 import { applyMarketTick } from '../src/marketSync.ts'
-import { createMarket } from '../src/engine.ts'
+import { createMarket, stepMarket } from '../src/engine.ts'
 import assert from 'node:assert/strict'
 import { createFixture } from './hubFixture.mjs'
 import worker from '../worker/index.ts'
@@ -67,7 +67,7 @@ test('GET /api/ws validates auth, origin, upgrade header, and forwards Korean ni
   assert.ok(snap)
   assert.equal(ready.payload.publicId, user.publicId)
   assert.equal(ready.payload.nickname, '개미대장')
-  assert.equal(snap.payload.coins.length, 9)
+  assert.equal(snap.payload.coins.length, 22)
   assert.equal(snap.payload.upcoming.length, 2)
   assertNoPrivateData([ready, snap], [user.internalId, user.guestId, user.sessionToken])
 })
@@ -406,4 +406,83 @@ test('chat.send enforces cooldown, does not affect price drivers, persists to D1
   fx.advanceTime(2500)
   await connA.sendClient('chat.send', { coinId: 'mon', text: '구독 해제 후' })
   assert.equal(connB.drain().length, 0)
+})
+
+test('upgrade a nine-room checkpoint with a failed halt settlement and keep active positions intact', async t => {
+  const fx = createFixture(t, { random: () => 0.5 })
+  const user = await fx.createGuest()
+  await fx.connectWs(user)
+  const legacy = createMarket('test', () => 0.5)
+  assert.equal(legacy.activeCoins.length, 9)
+  legacy.rooms.mon.roundNum = legacy.seasons.mon = 7
+  legacy.rooms.mon.mult = 1.23
+  legacy.rooms.mon.seed = 1234
+  legacy.rooms.mon.room_id = 'mon-7'
+  Object.assign(fx.hub.market, legacy)
+  delete fx.hub.market.delistPolicy
+  fx.hub.market.activeCoins = legacy.activeCoins.map(({ delistable, ...old }) => old)
+  for (const coinId of ['mon', 'mint']) {
+    const res = await fx.sendApi('orders/open', 'POST', user.cookie,
+      { coinId, side:'long', leverage:1, marginBeans:100000 })
+    assert.equal(res.status, 200)
+  }
+  const portfolio = async () => (await fx.sendApi('portfolio','GET',user.cookie)).json()
+  const position = (await portfolio()).positions.find(p => p.coinId === 'mon')
+  legacy.rooms.mint.rugAtSec = 0
+  fx.sql.exec(`CREATE TRIGGER fail_halt BEFORE INSERT ON ledger_entries
+    WHEN NEW.type='delist_loss' BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
+  await assert.rejects(fx.hub.alarm(), /interrupted/)
+  fx.sql.exec('DROP TRIGGER fail_halt')
+  const old = structuredClone(fx.hub.market)
+  assert.equal(old.rooms.mint.status, 'delisted')
+  assert.equal(old.graveyard.length, 1)
+  fx.restart()
+  assert.deepEqual((await portfolio()).positions, [position])
+  const m = fx.hub.market
+  assert.equal(m.activeCoins.length, 22)
+  assert.equal(m.activeCoins.filter(c => c.delistable).length, 2)
+  assert.equal(m.upcoming.length, 2)
+  assert.ok(m.upcoming.every(c => c.delistable))
+  assert.deepEqual(m.rooms.mon, old.rooms.mon)
+  assert.deepEqual(m.graveyard, old.graveyard)
+  assert.equal(m.rooms.mint.nextCoinId, 'mint')
+  assert.equal(m.rooms.mint.relistAt, old.rooms.mint.relistAt)
+  for (let i = 0; i < 10; i++) await fx.hub.alarm()
+  fx.restart()
+  assert.deepEqual((await portfolio()).positions, [position])
+  assert.equal(fx.hub.market.rooms.mint.roundNum, 2)
+  assert.equal(fx.hub.market.rooms.mint.status, 'active')
+  assert.equal(fx.sql.prepare("SELECT COUNT(*) n FROM ledger_entries WHERE type='delist_loss'").get().n, 1)
+  assert.deepEqual(fx.hub.market.graveyard, old.graveyard)
+  for (let i = 0; i < 12000; i++) stepMarket(fx.hub.market, 0.1, () => 0.5)
+  assert.equal(fx.hub.market.graveyard.length, 31)
+  assert.deepEqual(fx.hub.market.graveyard.at(-1), old.graveyard[0])
+})
+
+test('22-asset WS envelope sizes and subscribed alarm processing cost', async t => {
+  const fx = createFixture(t)
+  const user = await fx.createGuest()
+  const conn = await fx.connectWs(user)
+  const bytes = msg => Buffer.byteLength(JSON.stringify(msg))
+  const snap = conn.sent.find(m => m.type === 'market.snapshot')
+  assert.equal(snap.payload.coins.filter(c => c.risk === 'high').length, 6)
+  assert.equal(snap.payload.coins.filter(c => c.delistable).length, 2)
+  assert.ok(snap.payload.upcoming.every(c => c.delistable))
+  const res = await fx.sendApi('orders/open','POST',user.cookie,
+    { coinId:'mon', side:'long', leverage:1, marginBeans:100000 })
+  assert.equal(res.status, 200)
+  await conn.sendClient('room.subscribe', { coinId:'mon' })
+  const sizes = []
+  const start = performance.now()
+  for (let i = 0; i < 40; i++) {
+    fx.advanceTime(HUB_TICK_MS)
+    await fx.hub.alarm()
+    const tick = conn.drain().find(m => m.type === 'market.tick')
+    assert.equal(tick.payload.coins.length, 22)
+    sizes.push(bytes(tick))
+  }
+  const ms = (performance.now() - start) / sizes.length
+  const max = Math.max(...sizes)
+  t.diagnostic(`snapshot=${bytes(snap)} B, max tick=${max} B, mean alarm=${ms.toFixed(2)} ms`)
+  assert.ok(bytes(snap) < 128 * 1024 && max < 128 * 1024)
 })

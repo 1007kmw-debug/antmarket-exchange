@@ -13,6 +13,7 @@ export type CoinDef = {
   emoji: string
   basePrice: number
   risk: CoinRisk
+  delistable: boolean
   theme: CoinTheme
   riskLabel: string
   lifetimeSec: [number, number]
@@ -39,9 +40,9 @@ function asset(
   theme: CoinTheme,
   rumor: string,
   reason: string,
-  fast = false
+  delistable = false
 ): CoinDef {
-  const riskLabel = fast ? '초단타' : { low: '저위험', mid: '중위험', high: '고위험' }[risk]
+  const riskLabel = delistable ? '초고위험' : { low: '저위험', mid: '중위험', high: '고위험' }[risk]
   return {
     id,
     ticker,
@@ -49,12 +50,13 @@ function asset(
     emoji: ticker.slice(0, 2),
     basePrice,
     risk,
+    delistable,
     theme,
     riskLabel,
     tag: `${riskLabel} · ${THEME_TAG[theme]}`,
     badgeColor,
-    lifetimeSec: fast ? [32, 58] : risk === 'high' ? [70, 165] : risk === 'mid' ? [320, 570] : [960, 2100],
-    volatility: fast ? 0.022 : risk === 'high' ? 0.015 : risk === 'mid' ? 0.008 : 0.0045,
+    lifetimeSec: delistable ? [32, 58] : risk === 'high' ? [70, 165] : risk === 'mid' ? [320, 570] : [960, 2100],
+    volatility: delistable ? 0.022 : risk === 'high' ? 0.015 : risk === 'mid' ? 0.008 : 0.0045,
     squeezeChance: risk === 'low' ? 0.25 : 0.42,
     rumors: [rumor],
     rugReasons: [reason]
@@ -70,6 +72,7 @@ export const COINS: CoinDef[] = [
     badgeColor: '#2563eb',
     emoji: 'SM',
     basePrice: 1000,
+    delistable: false,
     risk: 'low',
     theme: 'semi',
     riskLabel: '저위험',
@@ -95,6 +98,7 @@ export const COINS: CoinDef[] = [
     badgeColor: '#ca8a04',
     emoji: 'KK',
     basePrice: 2500,
+    delistable: false,
     risk: 'mid',
     theme: 'platform',
     riskLabel: '중위험',
@@ -120,6 +124,7 @@ export const COINS: CoinDef[] = [
     badgeColor: '#0284c7',
     emoji: 'SH',
     basePrice: 5000,
+    delistable: false,
     risk: 'low',
     theme: 'semi',
     riskLabel: '장기 추세',
@@ -145,6 +150,7 @@ export const COINS: CoinDef[] = [
     badgeColor: '#6366f1',
     emoji: 'ET',
     basePrice: 800,
+    delistable: false,
     risk: 'high',
     theme: 'crypto',
     riskLabel: '고위험',
@@ -170,6 +176,7 @@ export const COINS: CoinDef[] = [
     badgeColor: '#16a34a',
     emoji: 'NV',
     basePrice: 3300,
+    delistable: false,
     risk: 'mid',
     theme: 'semi',
     riskLabel: '변동성',
@@ -195,6 +202,7 @@ export const COINS: CoinDef[] = [
     badgeColor: '#d97706',
     emoji: 'BI',
     basePrice: 10000,
+    delistable: false,
     risk: 'high',
     theme: 'crypto',
     riskLabel: '고위험',
@@ -214,7 +222,7 @@ export const COINS: CoinDef[] = [
   },
   asset('iceday', 'APLX', '에이플', '#475569', 1800, 'low', 'bigtech', '신형 플래그십 기기 사전 예약 호조', '주요 시장 판매 둔화 우려로 시즌 마감'),
   asset('pickmeal', 'TSLR', '테슬러', '#dc2626', 1200, 'mid', 'bigtech', '자율주행 업데이트 베타 배포 소식', '차량 인도량 전망 하향으로 급락 마감'),
-  asset('latebus', 'DOGC', '도그코인', '#ea580c', 650, 'high', 'crypto', '온라인 커뮤니티 언급량 3배 급증', '단기 유입 자금 이탈로 초고속 마감', true)
+  asset('latebus', 'DOGC', '도그코인', '#ea580c', 650, 'high', 'crypto', '온라인 게시판 언급량 3배 급증', '단기 유입 자금 이탈로 초고속 마감', true)
 ]
 
 export const COIN_POOL: CoinDef[] = [

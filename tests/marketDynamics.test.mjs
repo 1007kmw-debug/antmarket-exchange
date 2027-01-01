@@ -250,22 +250,23 @@ test('manual D1 failure, replay before tick, two private sockets, public snapsho
 })
 
 test('automatic liquidation queues next tick once across failed second batch and cold restart', async t => {
+  const base = COIN_BY_ID.latebus.basePrice
   const fx = createFixture(t, { random: () => 0.5 })
   const users = [await fx.createGuest(),await fx.createGuest()]
-  for (const u of users) assert.equal((await fx.sendApi('orders/open','POST',u.cookie,order)).status,200)
+  for (const u of users) assert.equal((await fx.sendApi('orders/open','POST',u.cookie,{ ...order, coinId:'latebus' })).status,200)
   fx.sql.exec(`CREATE TRIGGER fail_second BEFORE INSERT ON ledger_entries
     WHEN NEW.type='liquidation' AND EXISTS(SELECT 1 FROM ledger_entries WHERE type='liquidation')
     BEGIN SELECT RAISE(ABORT,'rollback'); END`)
-  fx.hub.market.rooms.mon.mult = 0.90
+  fx.hub.market.rooms.latebus.mult = 0.90
   await assert.rejects(alarm(fx),/rollback/)
   fx.sql.exec('DROP TRIGGER fail_second')
   fx.restart()
   await fx.sendApi('portfolio','GET',users[0].cookie)
-  const queued = () => fx.hub.dynamics.snapshot.rooms.get('mon')
+  const queued = () => fx.hub.dynamics.snapshot.rooms.get('latebus')
   assert.equal(queued().volume,2 * order.marginBeans * 20 / base)
   assert.equal(queued().pending.filter(f => f.alert.action === 'liquidation').length,1)
   const socket = await fx.connectWs(users[1])
-  await socket.sendClient('room.subscribe',{coinId:'mon'})
+  await socket.sendClient('room.subscribe',{coinId:'latebus'})
   await alarm(fx)
   assert.equal(queued().volume,0)
   assert.ok(queued().pulse < 0)
@@ -274,14 +275,19 @@ test('automatic liquidation queues next tick once across failed second batch and
   assert.equal(queued().volume,0)
   assert.equal(queued().remaining,0)
   assert.equal(fx.sql.prepare("SELECT count(*) n FROM ledger_entries WHERE type='liquidation'").get().n,2)
-  const room = fx.hub.market.rooms.mon
-  room.rugAtSec = 0
-  await alarm(fx)
-  room.relistAt = fx.hub.market.nowSec
-  await alarm(fx)
-  assert.equal(fx.hub.market.rooms.mon.roundNum,2)
+  // Cycle through both waiting assets before the original asset returns.
+  let id = 'latebus'
+  for (let i = 0; i < 3; i++) {
+    const room = fx.hub.market.rooms[id]
+    room.rugAtSec = 0
+    await alarm(fx)
+    id = room.nextCoinId
+    room.relistAt = fx.hub.market.nowSec
+    await alarm(fx)
+  }
+  assert.equal(fx.hub.market.rooms.latebus.roundNum,2)
   assert.equal(queued().season,2)
   assert.equal(queued().users.size,0)
   assert.equal(queued().volume,0)
-  assert.ok(!fx.hub.market.rooms.mon.feed.some(f => f.alert))
+  assert.ok(!fx.hub.market.rooms.latebus.feed.some(f => f.alert))
 })

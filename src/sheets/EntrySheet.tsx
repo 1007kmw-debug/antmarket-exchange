@@ -44,7 +44,7 @@ function EntryPreview({ side, stake, price, leverage }: {
   const long = side === 'long'
   const liq = calcLiquidationPrice(side, price, leverage)
   const distance = liq == null
-    ? '없음 (상폐 전액손실)'
+    ? '없음'
     : `${formatPriceBean(liq)} (${formatSignedPercent(((liq - price) / price) * 100)})`
 
   return (
@@ -347,7 +347,7 @@ export function EntrySheet({
             onClick={() => handleEnter(selectedCoin.id, 'short', stake)}
           >
             {pending ? '처리 중...' : COPY.shortBtn}
-            <small>{disabledReason ?? `${leverage}배 · ${COPY.shortBtnSub}`}</small>
+            <small>{disabledReason ?? `${leverage}배 · ${selectedCoin.delistable ? COPY.shortBtnSub : '하락 시 배율 수익'}`}</small>
           </button>
         </div>
       </div>

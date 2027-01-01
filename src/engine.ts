@@ -265,7 +265,14 @@ export type SimEvent = {
   value?: number
 }
 
+type DelistPolicy = 'legacy' | 'ultra-only'
+const permanent = COIN_POOL.filter(c => !c.delistable)
+const rotating = COIN_POOL.filter(c => c.delistable)
+const rotatingSlots = 2
+
 export type MarketState = {
+  delistPolicy: DelistPolicy
+  archivedCount?: number
   activeCoins: CoinDef[]
   seasons: Record<string, number>
   upcoming: (CoinDef & { replaces: string; at: number })[]
@@ -560,6 +567,17 @@ function refreshUpcoming(market: MarketState) {
     (room.phase === 'countdown' ? COUNTDOWN_SEC : 0)
   const rooms = Object.values(market.rooms).sort((a, b) =>
     Number(a.status === 'active') - Number(b.status === 'active') || due(a) - due(b))
+  if (market.delistPolicy === 'ultra-only') {
+    // Keep FIFO order even if sell pressure changes which room halts first.
+    const waiting = [...new Set([...market.upcoming.map(u => u.id), ...rotating.map(c => c.id)])]
+      .map(id => COIN_BY_ID[id]).filter(c => c?.delistable && !used.has(c.id))
+    market.upcoming = rooms.filter(r => COIN_BY_ID[r.coinId].delistable).map((room, i) => {
+      const next = waiting[i]
+      if (room.status === 'delisted') room.nextCoinId = next.id
+      return { ...next, replaces: room.coinId, at: due(room) }
+    })
+    return
+  }
   market.upcoming = []
   for (const room of rooms) {
     if (room.status === 'active' && market.upcoming.length >= 2) break
@@ -582,13 +600,36 @@ function relist(market: MarketState, old: RoomState, random: () => number) {
   market.activeCoins = market.activeCoins.map(c => c.id === old.coinId ? coin : c)
   const room = createRoom(market, coin, season, random)
   startFlight(market, room, random)
-  pushFeed(market, room, { kind: 'news', text: `${coin.name} 시즌 ${season} 상장`, tone: 'gold' }, true)
+  pushFeed(market, room, { kind: 'news', text: coin.delistable || market.delistPolicy === 'legacy' ? `${coin.name} 시즌 ${season} 상장` : `${coin.name} 거래 재개`, tone: 'gold' }, true)
   refreshUpcoming(market)
 }
 
-export function createMarket(nickname = '익명개미', random: () => number = Math.random): MarketState {
+// Existing rooms remain intact, including any in-flight settlement and countdown.
+export function upgradeListings(market: MarketState, random: () => number) {
+  market.delistPolicy = 'ultra-only'
+  // Preserve the pre-upgrade tail separately from the rolling 30 new settlements.
+  market.archivedCount = market.graveyard.length
+  const live = market.activeCoins.filter(c => c.delistable)
+  const additions = rotating.filter(c => !market.rooms[c.id]).slice(0, rotatingSlots - live.length)
+  market.activeCoins = [...permanent, ...live, ...additions]
+  for (const coin of market.activeCoins) {
+    const room = market.rooms[coin.id]
+    if (room) {
+      if (!coin.delistable && room.status === 'delisted') room.nextCoinId = coin.id
+      continue
+    }
+    const season = (market.seasons[coin.id] ?? 0) + 1
+    startFlight(market, createRoom(market, coin, season, random), random)
+  }
+  refreshUpcoming(market)
+}
+
+// Keep the two-argument simulator path reproducible for historical comparisons.
+export function createMarket(nickname = '익명개미', random: () => number = Math.random,
+  delistPolicy: DelistPolicy = 'legacy'): MarketState {
   const market: MarketState = {
-    activeCoins: [...COINS],
+    delistPolicy,
+    activeCoins: delistPolicy === 'legacy' ? [...COINS] : [...permanent, ...rotating.slice(0, rotatingSlots)],
     seasons: {},
     upcoming: [],
     graveyard: [],
@@ -616,9 +657,9 @@ export function createMarket(nickname = '익명개미', random: () => number = M
     eventSeq: 0
   }
 
-  COINS.forEach((coin) => {
+  market.activeCoins.forEach((coin) => {
     const room = createRoom(market, coin, 1, random)
-    if (coin.id === 'bald' || coin.id === 'ot') {
+    if (delistPolicy === 'legacy' && (coin.id === 'bald' || coin.id === 'ot')) {
       room.phaseElapsed = random() * COUNTDOWN_SEC
     } else {
       startFlight(market, room, random)
@@ -1088,7 +1129,7 @@ function finishSeason(market: MarketState, room: RoomState, survivalSec: number,
   }
   room.settlement = summary
   market.graveyard.unshift(summary)
-  if (market.graveyard.length > 30) market.graveyard.pop()
+  if (market.graveyard.length > 30 + (market.archivedCount ?? 0)) market.graveyard.splice(30, 1)
   refreshUpcoming(market)
 }
 
@@ -1256,6 +1297,15 @@ function startWave(room: RoomState, coin: MarketState['activeCoins'][number], no
   return wave
 }
 
+// Leave the central 0.25–4x range untouched. Outside it, decay only the excess
+// log distance at 2%/s, with hard bounds as a final guard against extreme shocks.
+function permanentMultiplier(previous: number, logReturn: number, dt: number) {
+  const prior = Number.isFinite(previous) && previous > 0 ? previous : 1
+  const excess = prior > 4 ? Math.log(prior / 4) : prior < 0.25 ? Math.log(prior / 0.25) : 0
+  const next = prior * Math.exp(logReturn - 0.02 * excess * dt)
+  return Math.min(10, Math.max(0.1, Number.isNaN(next) ? prior : next))
+}
+
 export function stepMarket(
   market: MarketState,
   dtSec: number,
@@ -1342,7 +1392,10 @@ export function stepMarket(
     const logReturn = input
       ? (drift + (input.extraDrift ?? 0)) * dt + noise * (input.volMult ?? 1) + impulse + (input.logShock ?? 0)
       : drift * dt + noise + impulse
-    room.mult = Math.max(0.05, room.prevMult * Math.exp(logReturn))
+    const protectedAsset = market.delistPolicy === 'ultra-only' && !coin.delistable
+    room.mult = protectedAsset
+      ? permanentMultiplier(room.prevMult, logReturn, dt)
+      : Math.max(0.05, room.prevMult * Math.exp(logReturn))
     room.peakMult = Math.max(room.peakMult, room.mult)
 
     // Sample chart history at smooth pace
@@ -1438,8 +1491,8 @@ export function stepMarket(
       }
     }
 
-    const pressureHazard = room.sellPressure > 0.35 && random() < dt * (room.sellPressure - 0.35) * 0.35
-    const delisting = room.phaseElapsed >= room.rugAtSec || pressureHazard
+    const pressureHazard = !protectedAsset && room.sellPressure > 0.35 && random() < dt * (room.sellPressure - 0.35) * 0.35
+    const delisting = !protectedAsset && (room.phaseElapsed >= room.rugAtSec || pressureHazard)
     const fill = checkOrders(market, room, delisting)
     if (fill) events.push(fill)
 

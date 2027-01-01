@@ -144,15 +144,16 @@ for (const side of ['long','short']) {
 }
 
 test('halt shield, loss and frozen short settle privately and clear pools on relist', async t => {
+  const base = COIN_BY_ID.latebus.basePrice
   const fx = createFixture(t)
   const users = [await trader(fx), await trader(fx), await trader(fx)]
   const sockets = []
   for (const u of users) sockets.push(await fx.connectWs(u))
-  await users[0].open({ slPrice: base * 0.95 })
-  await users[1].open()
-  await users[2].open({ side: 'short' })
+  await users[0].open({ coinId: 'latebus', slPrice: base * 0.95 })
+  await users[1].open({ coinId: 'latebus' })
+  await users[2].open({ coinId: 'latebus', side: 'short' })
   for (const s of sockets) s.drain()
-  const room = fx.hub.market.rooms.mon
+  const room = fx.hub.market.rooms.latebus
   room.mult = 0.98
   room.rugAtSec = room.phaseElapsed + 0.05
   await tick(fx)
@@ -168,14 +169,15 @@ test('halt shield, loss and frozen short settle privately and clear pools on rel
       assert.equal(receipt.price, room.settlement.lastTradingPrice)
       assert.equal(wallet.cashBeans, INITIAL_SEED + calcLeveragedPnl('short',100000,base,receipt.price,5))
     }
-    const dto = s.sent.find(m => m.type === 'market.tick').payload.coins.find(c => c.id === 'mon')
+    const dto = s.sent.find(m => m.type === 'market.tick').payload.coins.find(c => c.id === 'latebus')
     assert.equal(dto.shortPool + dto.longPool, 0)
   }
-  await users[0].open({}, 400)
+  await users[0].open({ coinId: 'latebus' }, 400)
   for (let i=0; i<10; i++) await tick(fx)
-  const next = fx.hub.market.rooms.mon
-  assert.equal(next.roundNum, 2)
-  const coin = sockets[0].sent.filter(m => m.type === 'market.tick').at(-1).payload.coins.find(c => c.id === 'mon')
+  assert.equal(fx.hub.market.rooms.latebus, undefined)
+  const next = fx.hub.market.rooms[room.nextCoinId]
+  assert.equal(next.roundNum, 1)
+  const coin = sockets[0].sent.filter(m => m.type === 'market.tick').at(-1).payload.coins.find(c => c.id === next.coinId)
   assert.equal(coin.shortPool, next.shortPool)
   assert.equal(coin.longPool, next.longPool)
 })

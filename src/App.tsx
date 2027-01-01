@@ -283,7 +283,7 @@ export function App() {
   )
   const initialFavs = useMemo(() => loadFavorites(), [])
 
-  const marketRef = useLazyRef(() => createMarket(initialNick))
+  const marketRef = useLazyRef(() => createMarket(initialNick, Math.random, 'ultra-only'))
   const audioRef = useLazyRef(() => new MarketAudio())
   const activePointers = useLazyRef(() => new Set<number>())
   const traderIdRef = useLazyRef(() => loadStorage(TRADER_ID_KEY))
@@ -2093,7 +2093,7 @@ export function App() {
       return
     }
     const nick = sanitizeNickname(nickname, '익명개미')
-    marketRef.current = createMarket(nick)
+    marketRef.current = createMarket(nick, Math.random, 'ultra-only')
     seenNotifIdsRef.current.clear()
     seenLiqIdsRef.current.clear()
     seenTradeLogIdsRef.current.clear()
@@ -2390,9 +2390,9 @@ export function App() {
                   <AssetBadge coin={selectedCoin} size={20} />
                 </span>
                 <strong className="hero-name">{selectedCoin.name}</strong>
-                <span className="season-ver-badge tabular" aria-label={`시즌 ${selectedRoom.roundNum}`}>
+                {selectedCoin.delistable && <span className="season-ver-badge tabular" aria-label={`시즌 ${selectedRoom.roundNum}`}>
                   {selectedRoom.roundNum}.0
-                </span>
+                </span>}
                 <span className="hero-ticker">{selectedCoin.ticker}</span>
                 <ChevronDownIcon size={13} />
               </button>
@@ -2594,11 +2594,10 @@ export function App() {
             {isSelectedDelisted ? (
               (() => {
                 const leftSec = Math.max(0, Math.ceil((selectedRoom.relistAt ?? m.nowSec) - m.nowSec))
-                const replaceLabel = selectedRoom.nextCoinId === selectedCoin.id ? '재상장' : '교체'
                 return (
                   <div className="cta-row">
                     <button type="button" className="cta-disabled-btn tabular" disabled>
-                      거래 정지 · {leftSec}초 후 {replaceLabel}
+                      정지 · {leftSec}초
                     </button>
                     <button
                       type="button"
@@ -2742,7 +2741,7 @@ export function App() {
               <div className="market-hint">
                 <strong>플레이 가이드</strong><br />
                 • 변동 배율 <strong>1·3·5·10·20배</strong> 선택 가능 (추가 진입 시 기존 배율 유지, 손실은 해당 진입금으로 격리).<br />
-                • 1배 롱은 가격 청산선이 없으며 상폐 시 전액 손실, 1배 공매도는 <strong>+30% 도달 즉시 전액 손실</strong>입니다(그 전까지 선형 손실).<br />
+                • 초고위험 4종만 상장폐지됩니다. 1배 롱은 가격 청산선이 없으며 상폐 시 전액 손실, 1배 공매도는 <strong>+30% 도달 즉시 전액 손실</strong>입니다(그 전까지 선형 손실).<br />
                 • 3·5·10·20배는 평균 진입가 대비 <strong>28·16·8·4%</strong> 불리하게 움직이면 강제 청산됩니다.<br />
                 • 상장폐지 시 미청산 공매도는 <strong>마지막 정상 거래가로 동결 정산</strong>되며 보너스는 없습니다.<br />
                 • <strong>자동 청산 예약 (TP/SL)</strong>은 청산선 안쪽에서만 유효합니다. 롱 SL은 상폐 시 설정가의 97%로 정산되며 청산선에 닿으면 전액 손실이 날 수 있습니다.<br />

@@ -509,7 +509,7 @@
 }
 
 .switcher-row.delisted {
-  opacity: 0.72;
+  background: var(--surface);
 }
 
 .switcher-emoji {
@@ -722,7 +722,7 @@
   color: var(--brand-gold-fg);
 }
 
-.coin-row.delisted { opacity: 0.72; }
+.coin-row.delisted { background: var(--surface); }
 .coin-row:active { background: var(--surface); }
 
 .coin-info {
@@ -767,6 +767,7 @@
 
 .coin-sub {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   font-size: 10px;
@@ -781,6 +782,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.coin-sub-meta .ultra-warning { white-space: normal; }
 
 .coin-sub .theme-event-tag {
   margin-left: 0;
@@ -852,9 +855,19 @@
   background: var(--up-soft);
   color: var(--up-text);
   border: 1px solid rgba(240, 68, 82, 0.35);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+
+.ultra-warning {
+  color: var(--up-text);
+  font-size: 10px;
+  font-weight: 700;
+  word-break: keep-all;
+}
+
+[data-theme='light'] .ultra-warning,
+[data-theme='light'] .chg-pill.delisted {
+  color: #ac1f30;
 }
 
 .rider-count { font-size: 9.5px; color: var(--muted); white-space: nowrap; }

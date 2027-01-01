@@ -123,7 +123,7 @@ export function ChartTab({
               <>
                 <div className="settlement-card">
                   <div className="settlement-head">
-                    <strong>시즌 {s.season} 결산</strong>
+                    <strong>{selectedCoin.delistable ? `시즌 ${s.season} 결산` : '거래 결산'}</strong>
                     <div className="settlement-meta-pills tabular">
                       <span>생존 {formatChartTime(s.survivalSec)}</span>
                       <span>종가 {formatPriceBean(s.lastTradingPrice)}</span>

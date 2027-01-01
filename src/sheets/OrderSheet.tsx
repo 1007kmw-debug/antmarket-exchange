@@ -92,8 +92,9 @@ export function OrderSheet({
         {isShort
           ? `공매도(${selectedPos.leverage}배): 손절가(SL)는 현재가와 청산가(${formatPriceBean(liqPrice!)}) 사이여야 합니다.`
           : liqPrice !== null
-            ? `롱(${selectedPos.leverage}배): 손절가(SL)는 청산가(${formatPriceBean(liqPrice)})와 현재가 사이여야 합니다. 상폐 시 설정가의 97%로 정산되며 청산선에 닿으면 전액 손실이 날 수 있습니다.`
-            : `롱(1배): 손절가(SL)는 0${CURRENCY_UNIT} 초과·현재가 미만이어야 합니다. 상폐 시 설정가의 97%로 정산됩니다.`}
+            ? `롱(${selectedPos.leverage}배): 손절가(SL)는 청산가(${formatPriceBean(liqPrice)})와 현재가 사이여야 합니다.`
+            : `롱(1배): 손절가(SL)는 0${CURRENCY_UNIT} 초과·현재가 미만이어야 합니다.`}
+        {!isShort && selectedCoin.delistable && ' 상폐 시 설정가의 97%로 정산되며 청산선에 닿으면 전액 손실이 날 수 있습니다.'}
       </div>
 
       <div className="order-field">
