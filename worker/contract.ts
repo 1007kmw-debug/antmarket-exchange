@@ -111,7 +111,7 @@ export type LeaderboardResponse = {
   }>
 }
 export type PublicRisk = 'low' | 'mid' | 'high'
-export type PublicTheme = 'semi' | 'bigtech' | 'platform' | 'crypto' | 'commodity'
+export type PublicTheme = 'semi' | 'bigtech' | 'platform' | 'crypto'
 export type PublicPhase = 'countdown' | 'flying' | 'rugged'
 export type PublicStatus = 'active' | 'delisted'
 

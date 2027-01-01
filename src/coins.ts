@@ -2,7 +2,7 @@ import { CURRENCY_UNIT } from './currency.ts'
 import { COPY } from './copy.ts'
 
 export type CoinRisk = 'low' | 'mid' | 'high'
-export type CoinTheme = 'semi' | 'bigtech' | 'platform' | 'crypto' | 'commodity'
+export type CoinTheme = 'semi' | 'bigtech' | 'platform' | 'crypto'
 
 export type CoinDef = {
   id: string
@@ -26,8 +26,7 @@ const THEME_TAG: Record<CoinTheme, string> = {
   semi: '반도체·AI',
   bigtech: '빅테크·모빌',
   platform: '국내 플랫폼',
-  crypto: '디지털자산',
-  commodity: '실물·에너지'
+  crypto: '디지털자산'
 }
 
 function asset(
@@ -115,11 +114,11 @@ export const COINS: CoinDef[] = [
   },
   {
     id: 'bald',
-    ticker: 'SKNX',
-    name: '스카이닉스',
+    ticker: 'SHNX',
+    name: '에스하닉',
     tag: '장기 추세 · 반도체·AI',
     badgeColor: '#0284c7',
-    emoji: 'SK',
+    emoji: 'SH',
     basePrice: 5000,
     risk: 'low',
     theme: 'semi',
@@ -221,18 +220,18 @@ export const COINS: CoinDef[] = [
 export const COIN_POOL: CoinDef[] = [
   ...COINS,
   asset('offtime', 'MSFX', '마이클소프트', '#0ea5e9', 2200, 'low', 'bigtech', '기업용 클라우드 구독 성장률 상향', '라이선스 매출 둔화 신호로 거래 종료'),
-  asset('napday', 'HDMB', '한대모빌', '#1d4ed8', 900, 'low', 'bigtech', '북미 친환경차 점유율 확대 지표', '물류비 상승 부담으로 수익성 악화 마감'),
+  asset('napday', 'HDMC', '헌대차', '#1d4ed8', 900, 'low', 'bigtech', '글로벌 친환경 완성차 판매 점유율 확대 지표', '물류비 상승 부담으로 수익성 악화 마감'),
   asset('softbed', 'NAVB', '네이브', '#10b981', 1450, 'low', 'platform', '검색·쇼핑 AI 추천 전환율 개선', '광고 단가 둔화 우려로 시즌 종료'),
-  asset('catseat', 'GLDB', '골드바', '#eab308', 3700, 'low', 'commodity', '안전자산 선호 확산에 실물 수요 급증', '금리 급등 여파로 보유 매력 축소 마감'),
-  asset('rainbag', 'SLVB', '실버바', '#64748b', 850, 'low', 'commodity', '산업용 귀금속 재고 감소 보고서 공개', '투기성 자금 이탈로 급락 마감'),
+  asset('catseat', 'GUGL', '구골', '#2563eb', 3700, 'low', 'bigtech', '글로벌 검색·AI 모델 트래픽 역대 최고치 경신', '검색 광고 성장 둔화 우려로 차익 물량 출회'),
+  asset('rainbag', 'NFLK', '넷플렉스', '#e11d48', 850, 'low', 'bigtech', '글로벌 OTT 신규 유료 구독자 예상치 상회', '콘텐츠 제작비 부담 부각으로 급락 마감'),
   asset('boxgo', 'AMZJ', '아마준', '#f59e0b', 3100, 'mid', 'bigtech', '당일 배송망 확장 및 물류 효율 개선', '소비 지표 둔화로 차익 물량 출회'),
   asset('wkndzip', 'AMDK', '에이엠닥', '#ef4444', 2400, 'mid', 'semi', '서버용 CPU 신규 라인업 점유율 상승', '경쟁사 단가 인하 소식에 급락 마감'),
-  asset('paybook', 'COIL', '크루드오일', '#78716c', 4200, 'mid', 'commodity', '주요 산유국 감산 연장 가능성 부각', '재고 예상 상회 발표로 급락 종료'),
-  asset('snackpm', 'NSDK', '나스덕', '#3b82f6', 950, 'mid', 'bigtech', '대형 기술주 실적 기대감으로 강세', '금리 경계감 확산에 지수 급락 마감'),
-  asset('sockpair', 'CMON', '커머스온', '#06b6d4', 780, 'mid', 'platform', '모바일 간편결제 거래액 증가 추세', '마케팅 비용 증가 부담으로 거래 종료'),
-  asset('teamdue', 'NGAS', '네추럴가스', '#0891b2', 600, 'high', 'commodity', '계절성 에너지 수요 급증 예보', '온화한 기상 전망에 가격 급락 마감', true),
-  asset('fiveleft', 'QNTM', '퀀텀칩', '#7c3aed', 1100, 'high', 'semi', '신규 양자 연산 칩 시연 일정 공개', '상용화 지연 발표로 단기 자금 이탈', true),
-  asset('pantry', 'RPLC', '리펄스', '#0284c7', 500, 'high', 'crypto', '해외 송금 제휴 네트워크 확장 소식', '규제 불확실성 재부각으로 급락 마감'),
+  asset('paybook', 'PLTN', '팔란티언', '#6366f1', 4200, 'mid', 'semi', '기업용 AI 데이터 분석 소프트웨어 대형 계약 체결', '고평가 부담 부각에 단기 차익 매물 출회'),
+  asset('snackpm', 'MTAX', '매타', '#3b82f6', 950, 'mid', 'bigtech', '글로벌 소셜·AI 광고 단가 상승세 지속 관측', '설비 투자 확대 부담으로 차익 실현 확산'),
+  asset('sockpair', 'CPGX', '쿠퐁', '#06b6d4', 780, 'mid', 'platform', '국내 이커머스 익일 배송 거래액 증가 추세', '물류 투자 비용 증가 부담으로 거래 종료'),
+  asset('teamdue', 'SXLX', '쏙슬', '#0891b2', 600, 'high', 'semi', '반도체 3배 레버리지 추종 수급 단기 급증', '반도체 섹터 급반락에 레버리지 변동성 폭발 마감', true),
+  asset('fiveleft', 'SPCZ', '스페이스Z', '#7c3aed', 1100, 'high', 'bigtech', '민간 우주 발사체 재사용 시험 성공 임박 소식', '발사 일정 연기 발표로 단기 자금 급이탈', true),
+  asset('pantry', 'RPLZ', '리플즈', '#0284c7', 500, 'high', 'crypto', '해외 송금 결제 네트워크 제휴 확장 소식', '규제 불확실성 재부각으로 급락 마감'),
   asset('alarmx', 'SHBD', '시바독', '#f97316', 750, 'high', 'crypto', '대형 거래소 거래량 상위권 재진입', '과열 해소 과정 연쇄 청산으로 마감', true),
   asset('seatdash', 'SOLN', '쏠라나', '#8b5cf6', 1350, 'high', 'crypto', '탈중앙 거래소 일간 거래량 신기록', '네트워크 일시 중단 이슈로 급락 종료')
 ]

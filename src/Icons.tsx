@@ -348,13 +348,6 @@ export function AssetBadge({
             <polygon points="12,7.5 16.2,12 12,16.5 7.8,12" fill="currentColor" fillOpacity="0.34" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
           </>
         )}
-        {coin.theme === 'commodity' && (
-          <>
-            <polygon points="7.5,6.5 16.5,6.5 18.2,11 5.8,11" fill="currentColor" fillOpacity="0.28" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-            <polygon points="4.5,13 11.2,13 12.2,17.8 3.5,17.8" fill="currentColor" fillOpacity="0.22" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-            <polygon points="12.8,13 19.5,13 20.5,17.8 11.8,17.8" fill="currentColor" fillOpacity="0.22" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-          </>
-        )}
       </svg>
     </span>
   )

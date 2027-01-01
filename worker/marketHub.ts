@@ -173,6 +173,7 @@ const LEGACY_EVENT_INDEX: Record<string, number> = {
   office_lunch: 0,
   food_snack: 1,
   commute_rain: 2,
+  commodity_safe: 3,
   market_vol: 5
 }
 

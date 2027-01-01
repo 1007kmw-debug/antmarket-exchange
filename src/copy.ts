@@ -5,7 +5,7 @@ export type CopyMode = 'toss' | 'global'
 export const DEFAULT_COPY_MODE: CopyMode = 'toss'
 
 export type BotReactionKind = 'bigEntry' | 'scaleIn' | 'profitExit' | 'lossExit' | 'delistTrapped'
-export type GlobalEventTheme = 'semi' | 'bigtech' | 'platform' | 'crypto' | 'commodity' | 'all'
+export type GlobalEventTheme = 'semi' | 'bigtech' | 'platform' | 'crypto' | 'all'
 export type GlobalEventTemplate = {
   id: string
   theme: GlobalEventTheme
@@ -230,11 +230,11 @@ const TOSS_COPY: AppCopy = {
       volMult: 1.35
     },
     {
-      id: 'commodity_safe',
-      theme: 'commodity',
-      themeLabel: '실물·에너지 테마',
-      title: '안전자산 선호 확산',
-      effectLabel: '실물·에너지 상승 우세',
+      id: 'bigtech_rally',
+      theme: 'bigtech',
+      themeLabel: '빅테크·모빌 테마',
+      title: '글로벌 빅테크 실적 기대감 확대',
+      effectLabel: '빅테크·모빌 상승 우세',
       driftBias: 0.004,
       volMult: 1.3
     },
@@ -402,11 +402,11 @@ const GLOBAL_COPY: AppCopy = {
       volMult: 1.35
     },
     {
-      id: 'commodity_safe',
-      theme: 'commodity',
-      themeLabel: '실물·에너지 테마',
-      title: '안전자산 선호 확산',
-      effectLabel: '실물·에너지 상승 우세',
+      id: 'bigtech_rally',
+      theme: 'bigtech',
+      themeLabel: '빅테크·모빌 테마',
+      title: '글로벌 빅테크 실적 기대감 확대',
+      effectLabel: '빅테크·모빌 상승 우세',
       driftBias: 0.004,
       volMult: 1.3
     },

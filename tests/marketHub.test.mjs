@@ -268,6 +268,44 @@ test('reconcileMarketCatalog refreshes stale DO names, tickers, themes, and even
   assert.deepEqual(monRoom.candles, savedCandles)
   assert.ok(!monRoom.rumor.includes('월요일'))
   assert.ok(!monRoom.feed.find(f => f.id === 'old-rumor').text.includes('월요일'))
+
+  // Also verify retired commodity_safe event & replaced slots (bald, catseat, teamdue) reconcile cleanly.
+  m.activeCoins = m.activeCoins.map(c =>
+    c.id === 'bald' ? { ...c, ticker: 'SKNX', name: '스카이닉스', theme: 'semi' } : c
+  )
+  m.upcoming = [
+    { ...m.upcoming[0], id: 'catseat', ticker: 'GLDB', name: '골드바', theme: 'commodity', replaces: 'bald', at: 1200 },
+    { ...m.upcoming[0], id: 'teamdue', ticker: 'NGAS', name: '네추럴가스', theme: 'commodity', replaces: 'ot', at: 1300 }
+  ]
+  m.activeEvent = {
+    id: 'commodity_safe',
+    theme: 'commodity',
+    themeLabel: '실물·에너지 테마',
+    title: '안전자산 선호 확산',
+    effectLabel: '실물·에너지 상승 우세',
+    driftBias: 0.004,
+    volMult: 1.3,
+    startedAt: 220,
+    endsAt: 240
+  }
+  reconcileMarketCatalog(m)
+
+  const baldDef = m.activeCoins.find(c => c.id === 'bald')
+  assert.equal(baldDef.name, '에스하닉')
+  assert.equal(baldDef.ticker, 'SHNX')
+  assert.equal(baldDef.theme, 'semi')
+  assert.equal(m.upcoming[0].name, '구골')
+  assert.equal(m.upcoming[0].ticker, 'GUGL')
+  assert.equal(m.upcoming[0].theme, 'bigtech')
+  assert.equal(m.upcoming[1].name, '쏙슬')
+  assert.equal(m.upcoming[1].ticker, 'SXLX')
+  assert.equal(m.upcoming[1].theme, 'semi')
+  assert.equal(m.activeEvent.id, 'bigtech_rally')
+  assert.equal(m.activeEvent.theme, 'bigtech')
+  assert.equal(m.activeEvent.themeLabel, '빅테크·모빌 테마')
+  assert.equal(m.activeEvent.title, '글로벌 빅테크 실적 기대감 확대')
+  assert.equal(m.activeEvent.startedAt, 220)
+  assert.equal(m.activeEvent.endsAt, 240)
 })
 
 test('chat.send enforces cooldown, does not affect price drivers, persists to D1, and respects blocks/reports', async t => {

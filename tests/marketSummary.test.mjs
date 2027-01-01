@@ -104,9 +104,9 @@ test('resolveNoticeDirection respects driftBias and falls back for LIVE server d
   )
   assert.equal(
     resolveNoticeDirection({
-      id: 'commodity_safe',
-      title: '안전자산 선호 확산',
-      effectLabel: '실물·에너지 상승 우세',
+      id: 'bigtech_rally',
+      title: '글로벌 빅테크 실적 기대감 확대',
+      effectLabel: '빅테크·모빌 상승 우세',
       driftBias: 0
     }),
     'up'
@@ -228,15 +228,21 @@ test('rebranded coins and copy contain zero legacy meme names, banned terms, or 
     '아아수혈', '점메추', '지각버스', '정시퇴근', '낮잠예약', '이불밖', '냥이식빵',
     '우산챙김', '택배출발', '주말순삭', '월급통장', '오후간식', '양말한짝', '팀플마감',
     '퇴근5분전', '탕비실과자', '알람미루기', '빈자리발견',
+    '스카이닉스', 'SKNX', '한대모빌', 'HDMB', '골드바', 'GLDB', '실버바', 'SLVB',
+    '나스덕', 'NSDK', '커머스온', 'CMON', '크루드오일', 'COIL', '네추럴가스', 'NGAS',
+    '퀀텀칩', 'QNTM', '리펄스', 'RPLC',
     '직장인 테마', '식음료 테마', '일상·통근', '점심시간', '오후 간식 타임', '소나기',
-    '삼성전자', '하이닉스', '엔비디아', '애플', '마이크로소프트', '테슬라', '현대차',
+    '실물·에너지', '귀금속', '오일', 'commodity',
+    '삼성전자', 'SK하이닉스', '하이닉스', '엔비디아', '애플', '마이크로소프트', '테슬라', '현대차',
+    '구글', '넷플릭스', '메타', '쿠팡', '팔란티어', '속슬', '스페이스X',
     '카카오', '네이버', '비트코인', '이더리움', '솔라나', '도지코인', '나스닥',
-    'BTC', 'ETH', 'NVDA', 'AAPL', 'MSFT', 'TSLA', '005930',
+    'BTC', 'ETH', 'NVDA', 'AAPL', 'MSFT', 'TSLA', 'SOXL', 'META', 'GOOGL', 'NFLX', 'CPNG', 'PLTR', 'XRP', '005930',
     'KRW', '배팅', '한강', '폐지 줍기', '러그풀', '먹튀', '원유', '원자재', '원인',
     '구매하기', '판매하기', '내 주식', '조건 주문', '주식 모으기', '주주', '지난 정규장보다'
   ]
   for (const term of forbidden) {
     assert.equal(combined.includes(term), false, `unexpected forbidden term found: ${term}`)
   }
+  assert.equal(/(?<![가-힣])리플(?!즈)/u.test(combined), false, 'unexpected real coin name 리플')
   assert.equal(/원/u.test(coinsSrc), false, 'unexpected 원 character in src/coins.ts')
 })
