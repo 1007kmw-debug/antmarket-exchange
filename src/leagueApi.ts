@@ -4,10 +4,13 @@ import { ApiError, requestApi } from './api'
 export type Stats = { returnRate: number; profit: number; asset: number; prediction: number; startAsset: number }
 export type Standing = Stats & { rank: number; nickname: string; publicId: string; self: boolean }
 export type Board = { rankings: Standing[]; me: Standing | null; participants: number; endsAt: number | null }
-type Contest = {
-  month: string; participants: number; endsAt: number; joined: boolean; reward: number
-  stats: Stats | null; champion: boolean
+export const tiers = ['daily', 'weekly', 'monthly'] as const
+export const tierLabels = ['일간', '주간', '월간']
+type Track = {
+  tier: typeof tiers[number]; participants: number; endsAt: number; joined: boolean
+  rewards: number[]; stats: Stats | null; previousRank: number | null
 }
+type Contest = Track & { tiers: Track[] }
 type Duel = { status: 'none' } | {
   code: string; status: 'waiting' | 'active' | 'finished'; endsAt: number; participants: number; stats: Stats
 }
@@ -42,12 +45,13 @@ export function useLeagueRead<T>(path: string | null, revision: number, interval
 
 export function useLeague(live: boolean, page: string, offset: number, toast: (msg: string) => void) {
   const [scope, select] = useState(0)
+  const [tierIndex, changeTier] = useState(0)
   const [period, changePeriod] = useState(0)
   const [revision, update] = useState(0)
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
   const visible = live && ['home', 'portfolio', 'ranking'].includes(page)
-  const contest = useLeagueRead<Contest>(visible ? '/contest/current' : null, revision, 10000)
+  const contest = useLeagueRead<Contest>(visible ? '/contest/current?tier=' + tiers[tierIndex] : null, revision, 10000)
   const duel = useLeagueRead<Duel>(visible ? '/duel/mine' : null, revision)
   const now = Date.now() + offset
   const post = async (path: string, data: object, success: string) => {
@@ -69,7 +73,7 @@ export function useLeague(live: boolean, page: string, offset: number, toast: (m
   }
   const message = !live ? '실시간 연결을 기다리고 있어요.' :
     contest?.failed || duel?.failed ? '잠시 후 다시 불러올게요.' : '기록을 불러오는 중이에요.'
-  return { scope, select, period, changePeriod, now, busy, revision, post, live, toast, message, contest: contest?.data, duel: duel?.data }
+  return { scope, select, tierIndex, changeTier, period, changePeriod, now, busy, revision, post, live, toast, message, contest: contest?.data, duel: duel?.data }
 }
 export type LeagueUI = ReturnType<typeof useLeague>
 

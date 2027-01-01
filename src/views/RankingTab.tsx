@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { formatBean } from '../currency'
 import { formatSignedBean } from '../uiFormat'
-import { rate, timeLeft, useLeagueRead, type Board, type LeagueUI, type Standing } from '../leagueApi'
+import { tiers, tierLabels, rate, timeLeft, useLeagueRead, type Board, type LeagueUI, type Standing } from '../leagueApi'
 import { Segments } from './Lobby'
 
 const scopes = ['all', 'contest', 'friends']
@@ -32,34 +32,38 @@ function Podium({ rows, metric }: { rows: Standing[]; metric: number }) {
 }
 
 export function RankingTab({ league, openDuel }: { league: LeagueUI; openDuel: () => void }) {
-  const { scope, select, period, changePeriod, contest, duel, live, now } = league
+  const { scope, select, tierIndex, changeTier, period, changePeriod, contest, duel, live, now } = league
   const [metric, changeMetric] = useState(0)
-  const path = '/rankings?scope=' + scopes[scope] + '&period=' + periods[period] + '&metric=' + metrics[metric]
+  const path = '/rankings?scope=' + scopes[scope] + '&period=' + (scope === 1 ? tiers[tierIndex] : periods[period]) + '&metric=' + metrics[metric]
   const result = useLeagueRead<Board>(live ? path : null, league.revision)
   const board = result?.data
   const mine = board?.me
   const active = duel && duel.status !== 'none' && duel.status !== 'finished'
   return <>
     <div className="league-filters">
-      <div className={contest && !contest.joined ? 'contest-dot' : ''}>
+      <div className={contest?.tiers.some(track => !track.joined) ? 'contest-dot' : ''}>
         <Segments labels={['전체 순위', '대회', '친구']} selected={scope} change={select}/>
       </div>
-      <Segments labels={['오늘', '이번 달', '누적']} selected={period} change={changePeriod}/>
+      {scope === 1 ? <Segments labels={tierLabels} selected={tierIndex} change={changeTier}/>
+        : <Segments labels={['오늘', '이번 달', '누적']} selected={period} change={changePeriod}/>}
       <Segments labels={['수익률', '수익콩', '예측', '총자산']} selected={metric} change={changeMetric}/>
     </div>
     <section className="section-card league-summary">
-      <div className="pair"><strong>{['야수 순위', '월간 야수왕 대회', '친구 대결'][scope]}</strong>
+      <div className="pair"><strong>{['야수 순위', tierLabels[tierIndex] + ' 야수왕 대회', '친구 대결'][scope]}</strong>
         <span>{board ? board.participants + '명' : '—'}</span>
       </div>
       {board ? <p>{board.endsAt ? (now >= board.endsAt ? '마감' : '마감까지 ' + timeLeft(board.endsAt, now))
         : scope === 2 ? '코드로 친구와 24시간 수익률을 겨뤄요.' : '첫 계좌부터 지금까지의 기록이에요.'}</p>
         : <p>{result?.failed ? '순위를 다시 불러올게요.' : league.message}</p>}
       {scope === 1 && contest && <>
-        <p>참가 시점부터 월말까지 총자산 수익률 1위에게 {formatBean(contest.reward)}을 지급해요. 보너스 콩도 총자산에 포함돼요.</p>
-        {contest.champion && <b>지난달 야수왕 · 보너스 지급 완료</b>}
+        <div className="contest-prizes">
+          {contest.rewards.map((beans, i) => <div key={i}><small>{i + 1}위</small>{formatBean(beans)}</div>)}
+        </div>
+        <p>참가 후 총자산 수익률로 시상해요. 보너스 콩도 총자산에 포함돼요.</p>
+        {contest.previousRank && <p>지난 대회 {contest.previousRank}위 · 보너스 지급 완료</p>}
         {contest.stats ? <b>참가 중 · {rate(contest.stats.returnRate)}</b> :
           <button className="amber league-cta" disabled={league.busy || !live}
-            onClick={() => league.post('/contest/join', {}, '야수왕 대회에 참가했어요.')}>대회 참가하기</button>}
+            onClick={() => league.post('/contest/join', { tier: contest.tier }, tierLabels[tierIndex] + ' 야수왕 대회에 참가했어요.')}>대회 참가하기</button>}
       </>}
       {scope === 2 && <button className="amber league-cta" onClick={openDuel}>
         {active ? '대결 코드 확인' : '친구와 대결하기'}

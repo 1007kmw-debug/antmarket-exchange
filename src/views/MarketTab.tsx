@@ -6,7 +6,7 @@ import {
   calcPositionValue,
   type MarketState
 } from '../engine'
-import { CURRENCY_UNIT, formatBean, formatPriceBean, formatSignedPercent } from '../currency'
+import { formatBean, formatPriceBean, formatSignedPercent } from '../currency'
 import { formatChartTime, getRoomLivePrice } from '../chartUtils'
 import { DAILY_MISSIONS } from '../missions'
 import type { MissionView } from '../missionSync'
@@ -49,29 +49,6 @@ function ThemeBoltIcon() {
   return (
     <svg width={8} height={9} viewBox="0 0 10 12" fill="currentColor" aria-hidden="true">
       <path d="M5.8 0.5L1 6.7H4.7L4.2 11.5L9 5.3H5.3L5.8 0.5Z" />
-    </svg>
-  )
-}
-
-function MiniSparkline({ data, phase }: { data: number[]; phase: string }) {
-  const pts = data.length >= 2 ? data : [1, 1]
-  const min = Math.min(...pts, 0.9)
-  const max = Math.max(...pts, 1.15)
-  const span = Math.max(0.05, max - min)
-  const w = 54
-  const h = 22
-  const d = pts
-    .map((v, i) => {
-      const x = (i / Math.max(1, pts.length - 1)) * w
-      const y = h - 2 - ((v - min) / span) * (h - 4)
-      return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`
-    })
-    .join(' ')
-  const last = pts[pts.length - 1]
-  const color = phase === 'rugged' ? '#3182f6' : last >= 5 ? '#f5b83d' : last >= 1 ? '#f04452' : '#3182f6'
-  return (
-    <svg width={40} height={19} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
-      <path d={d} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
@@ -325,13 +302,6 @@ export function MarketTab({
             ))}
           </div>
 
-          <div className="market-header">
-            <span>종목명</span>
-            <span>추이</span>
-            <span>현재가</span>
-            <span>등락 / 상태</span>
-          </div>
-
           <div className="market-list">
             {filteredCoins.length === 0 ? (
               <div className="market-hint center-pad">
@@ -340,7 +310,7 @@ export function MarketTab({
                   : '현재 보유 중인 종목이 없습니다. 아래 종목을 눌러 진입해 보세요!'}
               </div>
             ) : (
-              filteredCoins.map(coin => {
+              filteredCoins.map((coin, index) => {
                 const room = m.rooms[coin.id]
                 if (!room) return null
                 const pos = m.player.positions[coin.id]
@@ -349,8 +319,8 @@ export function MarketTab({
                   !!m.activeEvent &&
                   (m.activeEvent.theme === 'all' || m.activeEvent.theme === coin.theme)
                 const isDelisted = room.status === 'delisted'
-                const krw = isDelisted ? 0 : getRoomLivePrice(room, coin.basePrice)
-                const pct = (krw / coin.basePrice - 1) * 100
+                const price = isDelisted ? 0 : getRoomLivePrice(room, coin.basePrice)
+                const pct = (price / coin.basePrice - 1) * 100
                 const posPct =
                   pos && !isDelisted
                     ? ((calcPositionValue(pos, room.mult) - pos.stake) / Math.max(1, pos.stake)) * 100
@@ -358,49 +328,29 @@ export function MarketTab({
                 const relistLeft = Math.max(0, Math.ceil((room.relistAt ?? m.nowSec) - m.nowSec))
 
                 return (
-                  <div
-                    key={coin.id}
-                    role="button"
-                    tabIndex={0}
-                    className={`coin-row${isDelisted ? ' delisted' : ''}`}
-                    onClick={() => openRoom(coin.id)}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        openRoom(coin.id)
-                      }
-                    }}
-                  >
-                    <div className="coin-info">
-                      <button
-                        type="button"
-                        className={`fav-star-btn${isFav ? ' active' : ''}`}
-                        aria-label={isFav ? `${coin.name} 관심 해제` : `${coin.name} 관심 등록`}
-                        onClick={e => {
-                          e.stopPropagation()
-                          toggleFavorite(coin.id)
-                        }}
-                      >
-                        <StarIcon filled={isFav} size={13} />
-                      </button>
-                      <AssetBadge coin={coin} size={24} />
-                      <div className="coin-names">
-                        <div className="coin-name">
+                  <div key={coin.id} className={isDelisted ? 'coin-row delisted' : 'coin-row'}>
+                    <button type="button" className="coin-open" onClick={() => openRoom(coin.id)}>
+                      <span className="coin-index tabular">{index + 1}</span>
+                      <AssetBadge coin={coin} size={34} />
+                      <span className="coin-names">
+                        <span className="coin-name">
                           <span className="coin-name-text">{coin.name}</span>
-                          {coin.delistable && <span className="hero-ticker">{coin.ticker}</span>}
-                          {coin.delistable && <span className="season-ver-badge tabular" aria-label={`시즌 ${room.roundNum}`}>
+                          {coin.delistable && <span className="season-ver-badge tabular" aria-label={'시즌 ' + room.roundNum}>
                             {room.roundNum}.0
                           </span>}
-                          {pos && (
-                            <span className={`hold-dot ${pos.side}`}>
-                              {pos.side === 'long' ? '롱' : '공매도'} {pos.leverage}배{' '}
-                              {formatSignedPercent(posPct, 0)}
-                            </span>
-                          )}
-                        </div>
-                        <div className="coin-sub">
+                          {pos && <span className={'hold-dot ' + pos.side}>
+                            {pos.side === 'long' ? '롱' : '숏'} {pos.leverage}배 {formatSignedPercent(posPct, 0)}
+                          </span>}
+                          {isDelisted ? <span className="chg-pill delisted">정지 · {relistLeft}초</span>
+                            : room.phase === 'countdown' && <span className="chg-pill wait">
+                              상장 {Math.max(0, COUNTDOWN_SEC - room.phaseElapsed).toFixed(1)}초
+                            </span>}
+                        </span>
+                        <span className="coin-sub">
+                          <b>{formatPriceBean(price)}</b>
+                          <b className={pct < 0 ? 'color-down' : pct > 0 ? 'color-up' : ''}>{formatSignedPercent(pct)}</b>
                           <span className="coin-sub-meta">
-                            {coin.delistable ? <span className="ultra-warning">초고위험 · 상폐 주의</span> : `${coin.ticker} · ${coin.riskLabel}`}
+                            {coin.delistable ? <span className="ultra-warning">초고위험 · 상폐 주의</span> : coin.ticker}
                           </span>
                           {isEventMatch && (
                             <span className="theme-event-tag">
@@ -408,47 +358,14 @@ export function MarketTab({
                               <span>테마</span>
                             </span>
                           )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="spark-wrap">
-                      <MiniSparkline data={room.sparkline} phase={room.phase} />
-                    </div>
-
-                    <div className="price-col tabular">
-                      <div
-                        className={`price-krw ${
-                          isDelisted ? 'muted' : pct >= 400 ? 'hot' : pct >= 0 ? 'up' : 'down'
-                        }`}
-                      >
-                        {isDelisted ? `0${CURRENCY_UNIT}` : formatPriceBean(krw)}
-                      </div>
-                      {(isDelisted || room.phase === 'countdown') && (
-                        <div className="price-mult">
-                          {isDelisted ? '결산 보기' : '상장 대기'}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="chg-col tabular">
-                      {isDelisted ? (
-                        <span className="chg-pill delisted">
-                          정지 · {relistLeft}초
                         </span>
-                      ) : room.phase === 'countdown' ? (
-                        <span className="chg-pill wait">
-                          상장 {Math.max(0, COUNTDOWN_SEC - room.phaseElapsed).toFixed(1)}s
-                        </span>
-                      ) : (
-                        <span className={`chg-pill ${pct >= 400 ? 'hot' : pct >= 0 ? 'up' : 'down'}`}>
-                          {formatSignedPercent(pct)}
-                        </span>
-                      )}
-                      <span className="rider-count">
-                        {isDelisted ? '클릭해 결산 확인' : `${room.riders}명 참여`}
                       </span>
-                    </div>
+                    </button>
+                    <button type="button" className={isFav ? 'fav-star-btn active' : 'fav-star-btn'}
+                      aria-label={coin.name + (isFav ? ' 관심 해제' : ' 관심 등록')}
+                      aria-pressed={isFav} onClick={() => toggleFavorite(coin.id)}>
+                      <StarIcon filled={isFav} size={18} />
+                    </button>
                   </div>
                 )
               })

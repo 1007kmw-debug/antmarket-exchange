@@ -434,38 +434,37 @@
   color: var(--brand-gold);
 }
 
-.market-header {
-  display: grid;
-  grid-template-columns: minmax(0, 1.88fr) 40px minmax(62px, 0.64fr) minmax(66px, 0.68fr);
-  gap: 3px;
-  padding: 5px 2px;
-  font-size: 10.5px;
-  font-weight: 700;
-  color: var(--muted);
-  border-bottom: 1px solid var(--line);
-}
-
-.market-header span:nth-child(n + 2) { text-align: right; }
-
 .market-list {
   display: flex;
   flex-direction: column;
 }
 
 .coin-row {
-  width: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1.88fr) 40px minmax(62px, 0.64fr) minmax(66px, 0.68fr);
+  display: flex;
   align-items: center;
-  gap: 3px;
-  padding: 10px 2px;
-  border: none;
   border-bottom: 1px solid var(--line-soft);
+}
+
+.coin-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 64px;
+  padding: 8px 0;
+  border: 0;
   background: transparent;
   color: var(--text);
   text-align: left;
-  cursor: pointer;
 }
+
+.coin-index { width: 20px; text-align: center; color: var(--muted); font-size: 12px; font-weight: 700; }
+.coin-open .coin-name { flex-wrap: nowrap; font-size: 15px; }
+.coin-open .coin-sub { flex-wrap: nowrap; margin-top: 4px; gap: 6px; white-space: nowrap; }
+.coin-open .coin-sub b { font-size: 12px; }
+.coin-open .coin-sub b:first-child { color: var(--text-2); }
+.coin-row .fav-star-btn { width: 44px; height: 48px; }
 
 .fav-star-btn {
   width: 18px;
@@ -783,7 +782,7 @@
   white-space: nowrap;
 }
 
-.coin-sub-meta .ultra-warning { white-space: normal; }
+.coin-sub-meta .ultra-warning { white-space: nowrap; }
 
 .coin-sub .theme-event-tag {
   margin-left: 0;
@@ -821,23 +820,6 @@
 .hold-dot.long { background: var(--up-soft); color: var(--up-text); }
 .hold-dot.short { background: var(--down-soft); color: var(--down-text); }
 
-.spark-wrap { display: flex; justify-content: flex-end; align-items: center; }
-.price-col { text-align: right; min-width: 0; }
-.price-krw { font-size: 11.5px; font-weight: 800; white-space: nowrap; }
-.price-krw.up { color: var(--up-text); }
-.price-krw.down { color: var(--down-text); }
-.price-krw.hot { color: var(--brand-gold); }
-.price-krw.muted { color: var(--muted); }
-.price-mult { font-size: 10px; color: var(--muted); margin-top: 1px; }
-
-.chg-col {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-  min-width: 0;
-}
-
 .chg-pill {
   font-size: 10.5px;
   font-weight: 800;
@@ -870,7 +852,6 @@
   color: #ac1f30;
 }
 
-.rider-count { font-size: 9.5px; color: var(--muted); white-space: nowrap; }
 
 .market-hint {
   margin-top: 9px;

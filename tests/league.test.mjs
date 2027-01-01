@@ -165,3 +165,78 @@ test('daily snapshots reset independently of month, ties pay nothing and waiting
   await b.call('duel/join', { code }, 400)
   assert.equal((await a.call('duel/mine')).status, 'finished')
 })
+
+test('three independent KST rounds pay nine places once on a shared Monday month boundary', async t => {
+  const fx = createFixture(t)
+  const close = Date.parse('2024-01-01T00:00:00+09:00')
+  fx.advanceTime(close - 60000 - fx.getNow())
+  const users = []
+  const prizes = {
+    daily: [1000000, 500000, 300000],
+    weekly: [5000000, 2500000, 1000000],
+    monthly: [20000000, 10000000, 5000000]
+  }
+  for (let i = 0; i < 4; i++) {
+    const u = await member(fx)
+    users.push(u)
+    for (const tier of Object.keys(prizes)) {
+      const joined = await u.call('contest/join', { tier })
+      assert.equal(joined.tier, tier)
+      assert.equal(joined.endsAt, close)
+      assert.deepEqual(joined.rewards, prizes[tier])
+      await u.call('contest/join', { tier }, 400)
+    }
+    fx.sql.prepare('UPDATE wallets SET cash=cash+? WHERE user_id=?').run(400 - i, u.internalId)
+  }
+  fx.restart()
+  for (const tier of Object.keys(prizes)) {
+    const current = await users[0].call('contest/current?tier=' + tier)
+    assert.equal(current.tier, tier)
+    assert.deepEqual(current.tiers.map(x => x.participants), [4, 4, 4])
+    const board = await users[0].call('rankings?scope=contest&period=' + tier + '&metric=return')
+    assert.equal(board.endsAt, close)
+    assert.deepEqual(board.rankings.map(r => r.publicId), users.map(u => u.publicId))
+  }
+  fx.advanceTime(60000)
+  await fx.hub.alarm()
+  fx.restart()
+  for (const [i, u] of users.entries()) {
+    const { tiers } = await u.call('contest/current')
+    for (const track of tiers) {
+      assert.equal(track.joined, false)
+      assert.equal(track.previousRank, i < 3 ? i + 1 : null)
+    }
+    assert.equal(await u.balance(), 1000400 - i + [26000000, 13000000, 6300000, 0][i])
+  }
+  const ledger = fx.sql.prepare("SELECT id, amount_delta FROM ledger_entries WHERE id LIKE 'league:contest:%'").all()
+  assert.equal(ledger.length, 9)
+  for (const { id, amount_delta } of ledger) {
+    const [, , tier, at, rank] = id.split(':')
+    assert.equal(Number(at), close)
+    assert.equal(amount_delta, prizes[tier][rank - 1])
+  }
+})
+
+test('each track keeps its own entry equity and resets only on its KST boundary', async t => {
+  const fx = createFixture(t)
+  const a = await member(fx)
+  await a.call('contest/join', { tier: 'other' }, 400)
+  await a.call('contest/current?tier=other', undefined, 400)
+  await a.call('rankings?scope=contest&period=other', undefined, 400)
+  for (const tier of ['monthly', 'weekly', 'daily']) {
+    await a.call('contest/join', { tier })
+    fx.sql.prepare('UPDATE wallets SET cash=cash+100 WHERE user_id=?').run(a.internalId)
+  }
+  const { tiers } = await a.call('contest/current')
+  assert.deepEqual(tiers.map(x => x.stats.profit), [100, 200, 300])
+  assert.deepEqual(tiers.map(x => x.endsAt), ['2023-11-16','2023-11-20','2023-12-01']
+    .map(day => Date.parse(day + 'T00:00:00+09:00')))
+  for (const [i, track] of tiers.entries()) {
+    fx.advanceTime(track.endsAt - fx.getNow())
+    await fx.hub.alarm()
+    fx.restart()
+    const current = await a.call('contest/current')
+    assert.deepEqual(current.tiers.map(x => x.joined), tiers.map((_, j) => j > i))
+    assert.equal(await a.balance(), 1000300 + [1000000, 6000000, 26000000][i])
+  }
+})

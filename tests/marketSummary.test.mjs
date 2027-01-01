@@ -191,18 +191,12 @@ test('MarketTab coin-sub isolates theme badge from ellipsis truncation in both t
   const tsx = readFileSync(new URL('../src/views/MarketTab.tsx', import.meta.url), 'utf8')
   const css = readFileSync(new URL('../src/styles/market.css', import.meta.url), 'utf8')
 
-  assert.match(
-    tsx,
-    /<div className="coin-sub">\s*<span className="coin-sub-meta">[\s\S]*?<\/span>\s*\{isEventMatch && \(\s*<span className="theme-event-tag">[\s\S]*?<\/span>\s*\)\}\s*<\/div>/
-  )
-  assert.match(tsx, /width=\{40\} height=\{19\}/)
+  assert.doesNotMatch(tsx, /MiniSparkline|market-header|spark-wrap|rider-count|room\.riders|명 참여/)
+  assert.match(tsx, /className="coin-open"[^]*?index \+ 1[^]*?<AssetBadge[^]*?coin-name-text[^]*?coin-sub"[^]*?formatPriceBean\(price\)[^]*?formatSignedPercent\(pct\)[^]*?<\/button>\s*<button[^]*?aria-pressed=\{isFav\}/)
+  assert.match(tsx, /<span className="coin-sub-meta">[^]*?<\/span>\s*\{isEventMatch && \(\s*<span className="theme-event-tag">/)
+  assert.match(css, /\.coin-open \.coin-sub\s*\{[^}]*flex-wrap:\s*nowrap/)
 
-  const headerMatch = css.match(/\.market-header\s*\{[^}]*grid-template-columns:\s*([^;]+);/)
-  const rowMatch = css.match(/\.coin-row\s*\{[^}]*grid-template-columns:\s*([^;]+);/)
-  assert.ok(headerMatch && rowMatch, 'expected grid-template-columns on header and coin-row')
-  assert.equal(headerMatch[1].trim(), rowMatch[1].trim())
-
-  const coinSubBlock = css.match(/\.coin-sub\s*\{[^}]*\}/)?.[0] ?? ''
+  const coinSubBlock = css.match(/^\.coin-sub\s*\{[^}]*\}/m)?.[0] ?? ''
   assert.match(coinSubBlock, /display:\s*flex/)
   assert.match(coinSubBlock, /min-width:\s*0/)
 

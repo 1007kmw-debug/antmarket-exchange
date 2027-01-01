@@ -1,7 +1,7 @@
 .league-open h3 svg, .prediction .pair svg, .league-summary > b { color: var(--accent); }
 .league-open > .pair { padding: 11px 0; }
 .league-open > button.pair { padding-bottom: 2px; border-top: 1px solid var(--line-soft); }
-.league-open .amber, .league-cta, .league-input button, .league-code button {
+.league-cta, .league-input button, .league-code button {
   flex: none;
   padding: 10px 13px;
   border-radius: 12px;
@@ -9,11 +9,28 @@
   font-size: 13px;
   font-weight: 800;
 }
-.lobby-home .league-open .pair > .amber, .duel-sheet .amber {
+.duel-sheet .amber {
   background: #ffbf45;
   color: #352005;
 }
-.league-open .pair > div { min-width: 0; }
+.contest-tracks { margin: 8px 0; }
+.contest-tracks button.pair { width: 100%; padding: 12px 0; gap: 8px; font-size: 13px; }
+.contest-tracks button + button { border-top: 1px solid var(--line-soft); }
+.contest-tracks .pair span { flex: 1; text-align: left; color: var(--muted); font-size: 11px; }
+.contest-tracks .pair strong { color: var(--accent); font-size: 12px; }
+.contest-prizes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  background: var(--brand-gold-soft);
+  border-radius: 14px;
+  margin: 12px 0;
+  padding: 12px 0;
+  text-align: center;
+  font-size: clamp(10px, 3vw, 13px);
+  font-weight: 800;
+}
+.contest-prizes div + div { border-left: 1px solid var(--line); }
+.contest-prizes small { display: block; color: var(--accent); margin-bottom: 4px; font-size: 11px; }
 .league-cta { width: 100%; margin-top: 12px; }
 .league-cta:disabled, .league-input button:disabled { opacity: .55; }
 .streak {

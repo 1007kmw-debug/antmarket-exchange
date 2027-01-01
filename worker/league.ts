@@ -14,7 +14,13 @@ export const leagueRoutes = new Set([
 ])
 
 const DAY = 86400000
-const PRIZE = 100000
+const tiers = ['daily', 'weekly', 'monthly'] as const
+type Tier = typeof tiers[number]
+const rewards: Record<Tier, [number, number, number]> = {
+  daily: [1_000_000, 500_000, 300_000],
+  weekly: [5_000_000, 2_500_000, 1_000_000],
+  monthly: [20_000_000, 10_000_000, 5_000_000]
+}
 const INVITE = 30000
 const HIT = 50000
 type Vote = 'long' | 'short'
@@ -39,7 +45,11 @@ export type LeagueState = {
   hits: Map<string, number>
   today: Map<string, Mark>
   month: Map<string, Mark>
+  // Preserve the monthly map and champion from existing league-v1 checkpoints.
   contest: Map<string, Mark>
+  dailyContest?: Map<string, Mark>
+  weeklyContest?: Map<string, Mark>
+  winners?: Partial<Record<Tier, string[]>>
   champion?: string
   duels: Map<string, Duel>
   mine: Map<string, string>
@@ -64,6 +74,25 @@ function round(m: MarketState, now: number) {
 function monthEnd(day: string) {
   const date = new Date(day)
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1, -9)
+}
+
+function parseTier(value: unknown): Tier {
+  if (value === undefined) return 'monthly'
+  check(value === 'daily' || value === 'weekly' || value === 'monthly', '대회 기간을 확인해 주세요.')
+  return value
+}
+
+function entrants(s: LeagueState, tier: Tier) {
+  if (tier === 'daily') return s.dailyContest ??= new Map()
+  if (tier === 'weekly') return s.weeklyContest ??= new Map()
+  return s.contest
+}
+
+function contestEnd(s: LeagueState, tier: Tier) {
+  if (tier === 'daily') return s.close
+  // s.day is already a Korean calendar date. Count midnight boundaries up to Monday.
+  if (tier === 'weekly') return s.close + (7 - new Date(s.day).getUTCDay()) % 7 * DAY
+  return monthEnd(s.day)
 }
 
 function codeFor(s: LeagueState) {
@@ -205,15 +234,24 @@ export class League {
       s.streaks = now >= s.close + DAY ? new Map() : streaks
       s.votes.clear()
       s.today = marks
-      if (next.day.slice(0, 7) !== s.day.slice(0, 7)) {
-        const top = this.board(s, players, '', 'contest', 'all', 'return', now).rankings[0]
-        s.champion = top?.publicId
-        if (top) {
-          const winner = [...players.values()].find(p => p.publicId === top.publicId)!
-          s.pending.push({ user: winner.id, id: 'league:contest:' + s.day.slice(0, 7), at: s.close, beans: PRIZE })
+      // Use one pre-payment market snapshot for all simultaneous finishes.
+      const winners = s.winners ??= {}
+      for (const tier of tiers) {
+        const at = contestEnd(s, tier)
+        if (now < at) continue
+        const starts = entrants(s, tier)
+        const podium = this.board(s, players, '', 'contest', tier, 'return', now).rankings.slice(0, 3)
+        winners[tier] = podium.map(row => row.publicId)
+        for (const row of podium) {
+          const winner = [...players.values()].find(p => p.publicId === row.publicId)!
+          s.pending.push({ user: winner.id, id: `league:contest:${tier}:${at}:${row.rank}`,
+            at, beans: rewards[tier][row.rank - 1] })
         }
-        s.month = marks
-        s.contest.clear()
+        starts.clear()
+        if (tier === 'monthly') {
+          s.month = marks
+          s.champion = podium[0]?.publicId
+        }
       }
       Object.assign(s, next)
     }
@@ -223,12 +261,15 @@ export class League {
 
   private board(s: LeagueState, players: Map<string, Player>, user: string, scope: string,
     period: string, metric: string, now: number) {
-    check(['all', 'contest', 'friends'].includes(scope) && ['today', 'month', 'all'].includes(period)
+    // Older clients only had the monthly contest and used general ranking periods.
+    const legacy = ['today', 'month', 'all'].includes(period)
+    const tier = scope === 'contest' ? parseTier(legacy ? 'monthly' : period) : null
+    check(['all', 'contest', 'friends'].includes(scope) && (tier || legacy)
       && ['return', 'profit', 'prediction', 'asset'].includes(metric), '순위 조건을 확인해 주세요.')
     const duel = s.duels.get(s.mine.get(user) ?? '')
-    const starts = scope === 'contest' ? s.contest : scope === 'friends' ? duel?.starts : undefined
+    const starts = tier ? entrants(s, tier) : scope === 'friends' ? duel?.starts : undefined
     // A finished duel always shows its sealed result, even after another KST rollover.
-    const baseline = scope === 'friends' && duel?.final ? undefined :
+    const baseline = tier || (scope === 'friends' && duel?.final) ? undefined :
       period === 'today' ? s.today : period === 'month' ? s.month : undefined
     const rows = []
     for (const p of players.values()) {
@@ -245,10 +286,10 @@ export class League {
     }
     rows.sort((a, b) => b.value - a.value || a.publicId.localeCompare(b.publicId))
     const ranked = rows.map((row, i) => ({ ...row, rank: i + 1 }))
-    const close = scope === 'friends' ? duel?.endsAt : scope === 'contest' || period === 'month'
+    const close = tier ? contestEnd(s, tier) : scope === 'friends' ? duel?.endsAt : period === 'month'
       ? monthEnd(s.day) : period === 'today' ? s.close : undefined
-    const endsAt = period === 'today' && close ? Math.min(close, s.close) : close ?? null
-    return { rankings: ranked.slice(0, 20), me: ranked.find(r => r.self) ?? null, participants: rows.length,
+    const endsAt = !tier && period === 'today' && close ? Math.min(close, s.close) : close ?? null
+    return { tier, rankings: ranked.slice(0, 20), me: ranked.find(r => r.self) ?? null, participants: rows.length,
       endsAt, serverTime: now, remainingMs: endsAt == null ? null : Math.max(0, endsAt - now) }
   }
 
@@ -303,16 +344,25 @@ export class League {
     check(p, '기본 계좌를 확인해 주세요.')
     const current = mark(p, s.hits, now)
     if (path.startsWith('/api/contest/')) {
-      if (path.endsWith('/join')) {
-        check(!s.contest.has(user), '이미 참가했어요.')
+      const joining = path.endsWith('/join')
+      const tier = parseTier(joining ? data.tier : q.get('tier') ?? undefined)
+      if (joining) {
+        const starts = entrants(s, tier)
+        check(!starts.has(user), '이미 참가했어요.')
         check(current.asset > 0, '보유 콩을 확인해 주세요.')
-        s.contest.set(user, current)
+        starts.set(user, current)
         await this.save(s)
       }
-      const start = s.contest.get(user)
-      return { month: s.day.slice(0, 7), participants: s.contest.size, endsAt: monthEnd(s.day),
-        reward: PRIZE, joined: !!start, stats: start ? changes(start, current) : null,
-        champion: s.champion === p.publicId }
+      const summaries = tiers.map(track => {
+        const starts = entrants(s, track)
+        const start = starts.get(user)
+        const previous = s.winners?.[track] ?? (track === 'monthly' && s.champion ? [s.champion] : [])
+        const place = previous.indexOf(p.publicId) + 1
+        return { tier: track, participants: starts.size, endsAt: contestEnd(s, track),
+          rewards: rewards[track], reward: rewards[track][0], joined: !!start,
+          stats: start ? changes(start, current) : null, champion: place === 1, previousRank: place || null }
+      })
+      return { month: s.day.slice(0, 7), ...summaries.find(entry => entry.tier === tier), tiers: summaries }
     }
     let duel = s.duels.get(s.mine.get(user) ?? '')
     if (path !== '/api/duel/mine') {

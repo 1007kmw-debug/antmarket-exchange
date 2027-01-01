@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { formatBean, formatPriceBean } from '../currency'
 import type { MarketState } from '../engine'
 import { TrophyNavIcon, WaveBoltIcon } from '../Icons'
-import { rate, timeLeft, useLeagueRead, type LeagueUI, type Prediction, type Referral } from '../leagueApi'
+import { tierLabels, tiers, rate, timeLeft, useLeagueRead, type LeagueUI, type Prediction, type Referral } from '../leagueApi'
 import { BottomSheet } from '../sheets/BottomSheet'
 import { formatSignedBean } from '../uiFormat'
 import { Segments } from './Lobby'
@@ -80,14 +80,32 @@ export function DuelSheet({ league, close, ranks }: Props & { close: () => void;
   </BottomSheet>
 }
 
+function ContestSummary({ league, rank, hidden }: Pick<Links, 'league' | 'rank'> & { hidden?: boolean }) {
+  if (!league.contest) return <p>{league.message}</p>
+  return <div className="contest-tracks">
+    {league.contest.tiers.map(track => {
+      const i = tiers.indexOf(track.tier)
+      return <button key={track.tier} className="pair" onClick={() => {
+        league.changeTier(i)
+        rank(1)
+      }}>
+        <b>{tierLabels[i]}</b>
+        <span>{track.participants}명 · {hidden === undefined ? '1위 ' + formatBean(track.rewards[0])
+          : timeLeft(track.endsAt, league.now)}</span>
+        <strong>{!track.stats ? '참가하기' : hidden === false ? rate(track.stats.returnRate) : '참가 중'} ›</strong>
+      </button>
+    })}
+  </div>
+}
+
 export function AccountLinks({ league, rank, openDuel, account, hidden }: Links & { account: () => void; hidden: boolean }) {
   const [chip, choose] = useState(0)
-  const { contest, duel, now } = league
+  const { duel, now } = league
   const match = duel && duel.status !== 'none' ? duel : null
-  const stats = chip === 1 ? contest?.stats : match?.status === 'waiting' ? null : match?.stats
-  const heading = chip === 1 ? '월간 대회' : match?.status === 'finished' ? '대결 종료' :
+  const stats = match?.status === 'waiting' ? null : match?.stats
+  const heading = match?.status === 'finished' ? '대결 종료' :
     match?.status === 'waiting' ? '친구 입장 대기 중' : '친구 대결'
-  const end = chip === 1 ? contest?.endsAt : match?.endsAt
+  const end = match?.endsAt
   return <>
     <div className="accounts">
       {['기본 계좌', '대회', '친구 대결'].map((name, i) =>
@@ -96,14 +114,18 @@ export function AccountLinks({ league, rank, openDuel, account, hidden }: Links 
           else choose(i)
         }}>{name}</button>)}
     </div>
-    {chip > 0 && <section className="section-card league-summary">
+    {chip === 1 && <section className="section-card league-summary">
+      <strong>야수왕 대회 · 내 수익률</strong>
+      <ContestSummary league={league} rank={rank} hidden={hidden}/>
+    </section>}
+    {chip === 2 && <section className="section-card league-summary">
       <div className="pair"><strong>{heading}</strong>{end && <small>{timeLeft(end, now)}</small>}</div>
       {stats && hidden ? <p>자산을 숨겼어요.</p> : stats ? <>
         <b className={stats.profit < 0 ? 'color-down' : 'color-up'}>{rate(stats.returnRate)} · {formatSignedBean(stats.profit)}</b>
         <p>시작 {formatBean(stats.startAsset)} → {formatBean(stats.asset)}</p>
-      </> : <p>{!contest || !duel ? league.message : '기본 계좌의 총자산으로 참여해요.'}</p>}
-      <button className="league-cta amber" onClick={() => chip === 2 && !stats ? openDuel() : rank(chip)}>
-        {stats ? '순위 보기' : chip === 1 ? '대회 보기' : '친구와 대결하기'}
+      </> : <p>{!duel ? league.message : '기본 계좌의 총자산으로 참여해요.'}</p>}
+      <button className="league-cta amber" onClick={() => !stats ? openDuel() : rank(chip)}>
+        {stats ? '순위 보기' : '친구와 대결하기'}
       </button>
     </section>}
   </>
@@ -113,18 +135,13 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
   const [folded, fold] = useState(false)
   const result = useLeagueRead<Prediction>(league.live ? '/prediction/today' : null, league.revision, 4000)
   const prediction = result?.data
-  const { contest, now, duel } = league
+  const { now, duel } = league
   const coin = market.activeCoins.find(c => c.id === prediction?.coinId)
   const room = coin && market.rooms[coin.id]
   return <>
     <section className="section-card league-open">
       <h3><TrophyNavIcon size={18}/> 열린 대회 · 대결</h3>
-      <div className="pair">
-        <div><b>{contest ? Number(contest.month.slice(-2)) + '월 ' : ''}야수왕 대회</b>
-          <p>{contest ? `${contest.participants}명 참가 · 1위 +${formatBean(contest.reward)}` : league.message}</p>
-        </div>
-        <button className="amber" onClick={() => rank(1)}>{contest?.joined ? '순위 보기' : '참가하러 가기'}</button>
-      </div>
+      <ContestSummary league={league} rank={rank}/>
       <button className="pair" onClick={openDuel}><b>친구와 대결하기</b>
         <span>{duel?.status === 'active' ? '진행 중' : duel?.status === 'waiting' ? '코드 확인' : '코드 입장 · 만들기'} ›</span>
       </button>
