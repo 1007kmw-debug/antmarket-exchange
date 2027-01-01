@@ -1,0 +1,61 @@
+import { useState } from 'react'
+import { kstTodayKey } from '../leaderboard'
+import { formatSignedBean } from '../uiFormat'
+import { Segments } from './Lobby'
+
+export function ProfitHistory({ days, live }: { days: Map<string, number>, live: boolean }) {
+  const [view, setView] = useState(0)
+  const [offset, setOffset] = useState(0)
+  const [selected, select] = useState('')
+  const today = kstTodayKey()
+  const first = new Date(today.slice(0, 7) + '-01T00:00:00Z')
+  first.setUTCMonth(first.getUTCMonth() + offset)
+  const month = first.toISOString().slice(0, 7)
+  const length = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
+  const dates = Array.from({ length }, (_, i) => month + '-' + String(i + 1).padStart(2, '0'))
+  const entries = dates.filter(d => days.has(d))
+  const values = entries.map(d => days.get(d)!)
+  const max = Math.max(1, ...values.map(Math.abs))
+  const points = entries.map((d, i) => ({
+    date: d, x: 8 + (Number(d.slice(-2)) - 1) * 284 / (length - 1), y: 60 - values[i] / max * 50
+  }))
+  const focus = entries.includes(selected) ? selected : entries.at(-1)
+  return <section className="section-card profits">
+    <div className="pair">
+      <strong>날짜별 손익</strong>
+      <Segments labels={['달력', '그래프']} selected={view} change={setView}/>
+    </div>
+    <div className="pair month">
+      <button aria-label="지난달" onClick={() => setOffset(offset - 1)}>‹</button>
+      <b>{first.getUTCFullYear()}년 {first.getUTCMonth() + 1}월</b>
+      <button aria-label="다음 달" disabled={!offset} onClick={() => setOffset(offset + 1)}>›</button>
+    </div>
+    {view === 0 ? <div className="calendar">
+      {[...'일월화수목금토'].map(day => <small key={day}>{day}</small>)}
+      {dates.map((d, i) => {
+        const pnl = days.get(d)
+        return <button key={d} style={i ? undefined : { gridColumnStart: first.getUTCDay() + 1 }}
+          disabled={pnl == null} aria-pressed={focus === d} onClick={() => select(d)}
+          className={pnl == null ? '' : pnl > 0 ? 'gain' : pnl < 0 ? 'loss' : 'flat'}>
+          {i + 1}
+        </button>
+      })}
+    </div> : focus && <>
+      <svg viewBox="0 0 300 120" aria-label="일별 실현 손익">
+        <path d="M0 60H300" stroke="var(--muted)" strokeDasharray="3 4"/>
+        <polyline fill="none" stroke="var(--brand-gold)" strokeWidth="2.5"
+          points={points.map(p => p.x + ',' + p.y).join(' ')}/>
+        {points.map(p => <g key={p.date} onClick={() => select(p.date)}>
+          <circle cx={p.x} cy={p.y} r={focus === p.date ? 5 : 3} fill="var(--brand-gold)"/>
+          <circle cx={p.x} cy={p.y} r={9} fill="transparent"/>
+        </g>)}
+      </svg>
+      <div className="pair"><small>1일</small><small>0콩 기준</small><small>{length}일</small></div>
+    </>}
+    {focus ? <div className="pair subtotal">
+      <span>{Number(focus.slice(-2))}일 {formatSignedBean(days.get(focus)!)}</span>
+      <b>월 합계 {formatSignedBean(values.reduce((a,b) => a+b, 0))}</b>
+    </div> : <p className="muted-empty">이달에 기록된 청산 손익이 없어요.</p>}
+    <p>{live ? '최근 거래 내역' : '이번 실행 중 기록한 청산'} 기준 · 한국 시간</p>
+  </section>
+}

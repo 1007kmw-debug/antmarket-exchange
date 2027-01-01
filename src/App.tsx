@@ -46,7 +46,6 @@ import {
   connectMarketSocket,
   createGuestSession,
   fetchBlocks,
-  fetchLeaderboard,
   fetchMe,
   fetchMissions,
   fetchPortfolio,
@@ -59,7 +58,6 @@ import {
   updatePositionTpSl,
   updateProfile,
   type ChatMessageDto,
-  type LeaderboardResponse,
   type MarketSocketClient,
   type MissionsResponse,
   type PortfolioUpdatePayload,
@@ -101,7 +99,7 @@ import {
   shouldSuppressGenericToastForReason,
   type LiquidationNotice
 } from './liquidationPopup'
-import { kstTodayKey, sanitizeNickname, type LeaderboardStats } from './leaderboard'
+import { kstTodayKey, sanitizeNickname, NICKNAME_MAX_LEN } from './leaderboard'
 import {
   claimMissionReward,
   normalizeDailyMissionState,
@@ -123,7 +121,6 @@ import {
   AssetBadge,
   BackChevronIcon,
   ChevronDownIcon,
-  GuideNavIcon,
   MarketNavIcon,
   SettingsIcon,
   SoundIcon,
@@ -147,9 +144,10 @@ import { InfoTab } from './views/InfoTab'
 import { TalkTab } from './views/TalkTab'
 import { MarketTab, type MarketSubTab, type SortMode } from './views/MarketTab'
 import { PortfolioTab } from './views/PortfolioTab'
-import { RankingTab, type RankSubTab } from './views/RankingTab'
+import { HomeTab, RankingPreview, MoreTab } from './views/Lobby'
+import { BottomSheet } from './sheets/BottomSheet'
 
-type MainTab = 'market' | 'portfolio' | 'ranking' | 'perks'
+type MainTab = 'home' | 'market' | 'portfolio' | 'ranking' | 'more'
 type RoomTab = 'chart' | 'position' | 'info' | 'talk'
 
 const NICK_KEY = 'rugpull.nickname'
@@ -321,12 +319,13 @@ export function App() {
   const [claimingMissionId, setClaimingMissionId] = useState<MissionId | null>(null)
   const claimingMissionRef = useRef<MissionId | null>(null)
   const missionRequest = useRef({ pending: false, queued: false })
-  const [tab, setTab] = useState<MainTab>('market')
+  const [tab, setTab] = useState<MainTab>('home')
   const [marketSubTab, setMarketSubTab] = useState<MarketSubTab>('active')
   const [roomTab, setRoomTab] = useState<RoomTab>('chart')
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all')
   const [sort, setSort] = useState<SortMode>('all')
-  const [rankTab, setRankTab] = useState<RankSubTab>('equity')
+  const [panel, setPanel] = useState<'guide' | 'account' | null>(null)
+  const dailyPnl = useRef(new Map<string, number>())
   const [selectedCoinId, setSelectedCoinId] = useState<string | null>(null)
   const [timeframeSec, setTimeframeSec] = useState<TimeframeSec>(CANDLE_SEC)
   const [entryMode, setEntryMode] = useState<'amount' | 'qty'>('amount')
@@ -334,7 +333,6 @@ export function App() {
   const [leverage, setLeverage] = useState<Leverage>(DEFAULT_LEVERAGE)
   const [muted, setMuted] = useState(false)
   const [survivalBanner, setSurvivalBanner] = useState<string | null>(null)
-  const [stats, setStats] = useState<LeaderboardStats | null>(null)
   const [nickname, setNickname] = useState(initialNick)
   const [nickSaved, setNickSaved] = useState(false)
   const [rescueOpen, setRescueOpen] = useState(false)
@@ -374,15 +372,11 @@ export function App() {
   const [serverPositions, setServerPositions] = useState<ServerPositionDto[]>([])
   const serverPositionsRef = useRef<ServerPositionDto[]>([])
   const [serverRecentTrades, setServerRecentTrades] = useState<TradeReceiptDto[]>([])
-  const [serverLeaderboard, setServerLeaderboard] = useState<LeaderboardResponse | null>(null)
-  const [serverLeaderboardLoading, setServerLeaderboardLoading] = useState(false)
   const [orderPending, setOrderPending] = useState(false)
   const orderPendingRef = useRef(false)
   const [rescuePending, setRescuePending] = useState(false)
   const rescuePendingRef = useRef(false)
   const [serverRescueCooldownLeft, setServerRescueCooldownLeft] = useState(0)
-  const tabRef = useRef<MainTab>('market')
-  tabRef.current = tab
   const [myPublicId, setMyPublicId] = useState('')
   const myPublicIdRef = useRef('')
   const serverOffsetMsRef = useRef(0)
@@ -408,14 +402,12 @@ export function App() {
       opts?: { receipt?: TradeReceiptDto; recentTrades?: TradeReceiptDto[] }
     ) => boolean
     handleServerFeedback: (payload: PortfolioUpdatePayload, immediate?: boolean) => void
-    refreshServerLeaderboard: () => void
   }>({
     processSimEvents: () => {},
     consumeNotifications: () => {},
     checkBankruptcy: () => {},
     applyServerPortfolio: () => false,
-    handleServerFeedback: () => {},
-    refreshServerLeaderboard: () => {}
+    handleServerFeedback: () => {}
   })
 
   const refreshMissions = useCallback(async (changed = false) => {
@@ -474,6 +466,13 @@ export function App() {
     }
     return missionStateRef.current
   }
+
+  const localDay = offlineMissions ? kstTodayKey() : null
+  useEffect(() => {
+    if (localDay && !hasConnectedServerRef.current && missionStateRef.current?.dayKey !== localDay) {
+      syncMissionDay()
+    }
+  }, [localDay])
 
   const applyMissionResult = (res: MissionUpdateResult) => {
     if (res.state !== missionStateRef.current) {
@@ -542,6 +541,8 @@ export function App() {
     const unseen = [...logs].reverse().filter(lg => !seenTradeLogIdsRef.current.has(lg.id))
     if (unseen.length === 0) return
     for (const lg of unseen) {
+      const day = kstTodayKey()
+      dailyPnl.current.set(day, (dailyPnl.current.get(day) ?? 0) + lg.pnl)
       seenTradeLogIdsRef.current.add(lg.id)
       if (seenTradeLogIdsRef.current.size > 200) {
         const oldest = seenTradeLogIdsRef.current.values().next().value
@@ -609,21 +610,7 @@ export function App() {
         traderIdRef.current = res.id
         saveStorage(TRADER_ID_KEY, res.id)
       }
-      setStats(res.stats)
     })
-  }
-
-  const refreshServerLeaderboard = () => {
-    if (!hasConnectedServerRef.current) return
-    setServerLeaderboardLoading(true)
-    void fetchLeaderboard('server')
-      .then(data => {
-        setServerLeaderboard(data)
-      })
-      .catch(() => {})
-      .finally(() => {
-        setServerLeaderboardLoading(false)
-      })
   }
 
   const projectServerStateToMarket = (wallet: WalletDto, positions: ServerPositionDto[]) => {
@@ -757,33 +744,13 @@ export function App() {
       }
     }
 
-    if (
-      tabRef.current === 'ranking' &&
-      (payload.reason === 'tp' ||
-        payload.reason === 'sl' ||
-        payload.reason === 'liquidation' ||
-        payload.reason === 'delist_shield' ||
-        payload.reason === 'delist_loss' ||
-        payload.reason === 'delist_short')
-    ) {
-      refreshServerLeaderboard()
-    }
   }
-
-  useEffect(() => {
-    if (!hasConnectedServerRef.current) void fetchLeaderboard().then(setStats)
-  }, [])
-
-  useEffect(() => {
-    if (tab !== 'ranking') return
-    if (hasConnectedServerRef.current) refreshServerLeaderboard()
-    else void fetchLeaderboard().then(setStats)
-  }, [tab])
 
   const selectedCoinRef = useRef<string | null>(null)
   selectedCoinRef.current = selectedCoinId
 
   const closeAllSheets = () => {
+    setPanel(null)
     setEntrySheetOpen(false)
     setManageSheetOpen(false)
     setOrderSheetOpen(false)
@@ -932,8 +899,7 @@ export function App() {
     consumeNotifications,
     checkBankruptcy,
     applyServerPortfolio,
-    handleServerFeedback,
-    refreshServerLeaderboard
+    handleServerFeedback
   }
 
   // Auto guest session & realtime WebSocket connection (gracefully falls back to local sim)
@@ -1014,7 +980,6 @@ export function App() {
           if (cur) client.subscribe(cur)
           fetchPortfolioOnceForEpoch()
           void refreshMissions(true)
-          handlersRef.current.refreshServerLeaderboard()
         },
         onClose: () => {
           if (cancelled) return
@@ -1492,7 +1457,6 @@ export function App() {
             lossCount: m.player.losses
           }
         })()
-  const title = playerTitle(m.player, equity)
   const isServerBankrupt =
     isServerMode && !!serverWallet && serverPositions.length === 0 && serverWallet.cashBeans < 10_000
   const isOfflineBankrupt = !isServerMode && isBankrupt(m)
@@ -2078,7 +2042,6 @@ export function App() {
           m.player.nickname = saved
           saveStorage(NICK_KEY, saved)
           setNickSaved(true)
-          refreshServerLeaderboard()
           showToast(`닉네임 "${saved}" 저장 완료`)
         })
         .catch(err => {
@@ -2104,6 +2067,7 @@ export function App() {
     seenNotifIdsRef.current.clear()
     seenLiqIdsRef.current.clear()
     seenTradeLogIdsRef.current.clear()
+    dailyPnl.current.clear()
     seenDelistKeysRef.current.clear()
     clearSurvivalBanner()
     lastHeroPriceRef.current = null
@@ -2129,6 +2093,7 @@ export function App() {
     else if (liquidationDetail) setLiquidationDetail(null)
     else if (blockListOpen) setBlockListOpen(false)
     else if (chatActionTarget) setChatActionTarget(null)
+    else if (panel) setPanel(null)
     else if (missionSheetOpen) setMissionSheetOpen(false)
     else if (switcherSheetOpen) setSwitcherSheetOpen(false)
     else if (orderSheetOpen) setOrderSheetOpen(false)
@@ -2142,10 +2107,25 @@ export function App() {
       clearSurvivalBanner()
       lastHeroPriceRef.current = null
       setSelectedCoinId(null)
-    } else return false
+    } else if (tab !== 'home') setTab('home')
+    else return false
     return true
   }
   useEffect(() => subscribeBack(() => back.current()), [])
+
+  const openMissions = () => {
+    setPanel(null)
+    if (hasConnectedServerRef.current) void refreshMissions()
+    else if (missionStateRef.current) syncMissionDay()
+    setMissionSheetOpen(true)
+  }
+  const trade = (id?: MissionId) => {
+    const holding = marketBalance.openPositionCount && (id === 'scale_in' || id === 'sl_set')
+    setSort(holding ? 'holding' : id === 'delist_survive' ? 'risk' : 'all')
+    setMarketSubTab('active')
+    setTab('market')
+    if (id) showToast(missionState?.missions.find(m => m.id === id)?.desc ?? '종목을 선택해 주세요')
+  }
 
   const glassRatio = navGlassTransparency / 100
   const shellStyle = {
@@ -2691,7 +2671,13 @@ export function App() {
         </div>
       ) : (
         /* Lobby & Main Tabs */
-        <div className="scroll-area">
+        <div key={tab} className={`scroll-area lobby lobby-${tab}`}>
+          {tab === 'home' && (
+            <HomeTab state={missionState} openMissions={openMissions} equity={equity}
+              count={m.activeCoins.length} holdings={marketBalance.openPositionCount}
+              openAssets={() => setTab('portfolio')} trade={trade} claim={handleClaimMission}
+              busy={claimingMissionId} error={isServerMode ? missionError : null}/>
+          )}
           {tab === 'market' && (
             <MarketTab
               m={m}
@@ -2705,11 +2691,7 @@ export function App() {
               setMarketSubTab={setMarketSubTab}
               sort={sort}
               setSort={setSort}
-              onMissions={() => {
-                if (hasConnectedServerRef.current) void refreshMissions()
-                else if (missionStateRef.current) syncMissionDay()
-                setMissionSheetOpen(true)
-              }}
+              onMissions={openMissions}
               onOpenPortfolio={() => setTab('portfolio')}
             />
           )}
@@ -2718,40 +2700,52 @@ export function App() {
             <PortfolioTab
               m={m}
               equity={equity}
-              title={title}
+              balance={marketBalance}
+              dailyPnl={dailyPnl.current}
+              trade={trade}
               isServerMode={isServerMode}
               serverWallet={serverWallet}
               serverRecentTrades={serverRecentTrades}
               openRoom={openRoom}
-              handleResetAccount={handleResetAccount}
-              syncScoreNow={syncScoreNow}
+              openAccount={() => setPanel('account')}
               showToast={showToast}
             />
           )}
 
-          {tab === 'ranking' && (
-            <RankingTab
-              m={m}
-              stats={stats}
-              nickname={nickname}
-              setNickname={setNickname}
-              nickSaved={nickSaved}
-              setNickSaved={setNickSaved}
-              handleSaveNick={handleSaveNick}
-              rankTab={rankTab}
-              setRankTab={setRankTab}
-              traderId={traderIdRef.current}
-              isServerMode={isServerMode}
-              serverLeaderboard={serverLeaderboard}
-              serverLeaderboardLoading={serverLeaderboardLoading}
-              myPublicId={myPublicId}
-              myEquity={equity}
-              myWallet={serverWallet}
-              onRefreshServerLeaderboard={refreshServerLeaderboard}
-            />
-          )}
+          {tab === 'ranking' && <RankingPreview/>}
+          {tab === 'more' && <>
+            <MoreTab state={missionState} openMissions={openMissions} settings={() => setSettingsOpen(true)}
+              guide={() => setPanel('guide')} notice={m.activeEvent
+                ? m.activeEvent.title + ' · ' + m.activeEvent.effectLabel
+                : '일일 미션은 한국 시간 자정에 바뀌어요. 그 전에 보상을 챙겨 주세요.'}>
+              <section className="section-card">
+                <h3>닉네임</h3>
+                <form className="nick-form" onSubmit={handleSaveNick}>
+                  <input
+                    type="text"
+                    maxLength={NICKNAME_MAX_LEN}
+                    value={nickname}
+                    onChange={e => {
+                      setNickname(e.target.value)
+                      setNickSaved(false)
+                    }}
+                    placeholder="닉네임 (최대 12자)"
+                  />
+                  <button type="submit">{nickSaved ? '저장됨' : '저장'}</button>
+                </form>
+              </section>
+            </MoreTab>
+          </>}
+        </div>
+      )}
 
-          {tab === 'perks' && (
+      {panel && (
+        <BottomSheet label={panel === 'guide' ? '이용 안내' : '기본 계좌'} onClose={() => setPanel(null)}>
+          <div className="order-sheet-head">
+            <strong>{panel === 'guide' ? '이용 안내' : '기본 계좌'}</strong>
+            <button className="order-close-btn" onClick={() => setPanel(null)}>닫기</button>
+          </div>
+          {panel === 'guide' ? (
             <div className="section-card">
               <h3>계급 & 가이드</h3>
               {[
@@ -2780,27 +2774,38 @@ export function App() {
                 • 0{CURRENCY_UNIT} 파산 시 <strong>파산 복구</strong>로 다시 시작할 수 있습니다.
               </div>
             </div>
-          )}
-        </div>
+          ) : <>
+            <button className="secondary-btn" onClick={openMissions}>일일 미션 열기</button>
+            {isServerMode ? <p>실시간 계좌는 초기화할 수 없어요.</p> : <>
+              <p>초기화하면 보유 포지션과 거래 기록이 사라져요.</p>
+              <button className="secondary-btn danger" onClick={handleResetAccount}>
+                {formatCompactBean(INITIAL_SEED)}으로 초기화
+              </button>
+            </>}
+          </>}
+        </BottomSheet>
       )}
 
       {/* Floating Liquid Glass Island Navbar (lobby tabs only) */}
       {!selectedCoin && (
         <nav className="bottom-nav liquid-island" aria-label="메인 메뉴">
           {[
-            { id: 'market', label: '거래소', icon: <MarketNavIcon size={17} /> },
-            { id: 'portfolio', label: '내 콩', icon: <WalletNavIcon size={17} /> },
-            { id: 'ranking', label: '랭킹', icon: <TrophyNavIcon size={17} /> },
-            { id: 'perks', label: '가이드', icon: <GuideNavIcon size={17} /> }
+            { id: 'home', label: '홈', icon: <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M3 10 12 3 21 10V21H15V14H9V21H3Z"/></svg> },
+            { id: 'ranking', label: '랭킹', icon: <TrophyNavIcon size={19}/> },
+            { id: 'market', label: '거래', icon: <MarketNavIcon size={19}/> },
+            { id: 'portfolio', label: '자산', icon: <WalletNavIcon size={19}/> },
+            { id: 'more', label: '더보기', icon: <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor">{[4,12,20].map(x => <circle key={x} cx={x} cy="12" r="2.2"/>)}</svg> }
           ].map(item => (
             <button
               key={item.id}
               type="button"
               className={`nav-btn${tab === item.id ? ' active' : ''}`}
+              aria-current={tab === item.id ? "page" : undefined}
               onClick={() => setTab(item.id as MainTab)}
             >
               <span className="nav-icon" aria-hidden="true">
                 {item.icon}
+                {item.id === 'more' && !!missionState?.claimableCount && <i className="reward-dot"/>}
               </span>
               <span className="nav-label">{item.label}</span>
             </button>

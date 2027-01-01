@@ -1,0 +1,153 @@
+.app-shell {
+  --card: var(--surface);
+  --canvas: var(--bg);
+  --accent: var(--brand-gold);
+}
+[data-theme='light'] .app-shell {
+  --card: #fff;
+  --canvas: #f2f3f6;
+  --accent: #915700;
+}
+.nav-icon { position: relative; }
+.reward-dot {
+  position: absolute;
+  top: -2px;
+  right: -7px;
+  background: var(--up);
+  border: 1px solid var(--card);
+  border-radius: 50%;
+  width: 8px;
+  height: 8px;
+}
+.lobby {
+  background: var(--canvas);
+  padding: 14px 14px calc(95px + env(safe-area-inset-bottom));
+  font-size: 14px;
+  letter-spacing: -.025em;
+  font-variant-numeric: tabular-nums;
+}
+.lobby .section-card, .lobby .equity-card, .lobby .market-list,
+.lobby .realtime-notice-card, .lobby .upcoming-card, .lobby .graveyard-card {
+  background: var(--card);
+  border-radius: 20px;
+  border: 1px solid var(--line-soft);
+  margin-bottom: 12px;
+  box-shadow: 0 3px 10px #10182405;
+}
+.lobby .section-card { padding: 19px; }
+.lobby .section-card h3, .pair > strong {
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 800;
+}
+.lobby .section-card p, .calendar small, .profits small {
+  color: var(--muted);
+  line-height: 1.6;
+  font-size: 12px;
+  word-break: keep-all;
+}
+.pair, .quest, .accounts, .vault-actions, .segments, .pair > strong, .lobby h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pair { width: 100%; justify-content: space-between; color: var(--text-2); }
+button.pair > span:last-child, .reward, .quest small {
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 12px;
+}
+button.pair { text-align: left; }
+.lobby .vault {
+  background: radial-gradient(ellipse at top right, var(--brand-gold-soft), transparent 68%), var(--card);
+}
+.balance {
+  display: block;
+  margin: 6px 0 12px;
+  font-size: clamp(22px, 7vw, 30px);
+  letter-spacing: -.045em;
+  overflow-wrap: anywhere;
+}
+.vault-actions, .vault > .amber { margin-top: 16px; }
+.vault-actions button, .quest button, .vault > .amber, .month button, .accounts button {
+  background: var(--pill);
+  border-radius: 12px;
+  min-height: 42px;
+  font-weight: 800;
+  padding: 0 14px;
+}
+.vault-actions button { flex: 1; }
+.lobby .amber, .lobby .amber.pair > span:last-child {
+  background: #ffbf45;
+  color: #352005;
+  font-weight: 800;
+}
+.quest { padding: 16px 0; border-bottom: 1px solid var(--line-soft); }
+.quest:last-child { padding-bottom: 0; border: 0; }
+.quest div { flex: 1; font-size: 13px; word-break: keep-all; }
+.quest small { display: block; margin-top: 3px; }
+.quest button { font-size: 12px; min-height: 36px; padding: 0 12px; }
+.medal, .reward, .accounts button[aria-pressed=true] {
+  background: var(--brand-gold-soft);
+  color: var(--accent);
+  border-radius: 14px;
+  padding: 8px;
+}
+.medal, .eye { display: inline-grid; place-items: center; }
+.rank-preview { text-align: center; padding: 42px 8px; }
+.rank-preview h3 { justify-content: center; margin-top: 18px !important; }
+.rank-preview .medal { padding: 16px; border-radius: 50%; }
+.accounts { margin-bottom: 12px; }
+.accounts button { background: var(--card); font-size: 13px; border-radius: 24px; }
+.accounts button[aria-pressed=true] { border: 1px solid var(--brand-gold-border); border-radius: 24px; }
+.eye { width: 34px; height: 34px; }
+.segments {
+  background: var(--pill);
+  border-radius: 12px;
+  padding: 3px;
+  gap: 2px;
+}
+.segments button {
+  flex: 1;
+  padding: 7px 12px;
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  border-radius: 9px;
+}
+.segments button[aria-pressed=true] {
+  color: var(--accent);
+  background: var(--card);
+  box-shadow: 0 2px 6px #13182112;
+}
+.summary-line { margin: 14px 0 4px; font-size: 13px; font-weight: 700; }
+.metrics { display: grid; gap: 12px; }
+.level-track { background: var(--pill); border-radius: 8px; overflow: hidden; margin: 14px 0 7px; }
+.level-track div { background: var(--brand-gold); height: 7px; }
+.month { margin: 14px 0; }
+.month button { font-size: 19px; min-height: 34px; }
+.month button:disabled, .quest button:disabled { opacity: .55; }
+.calendar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; text-align: center; }
+.calendar button { height: 36px; font-size: 12px; border-radius: 10px; }
+.calendar button:disabled { color: var(--muted); }
+.calendar .gain { color: var(--up-text); background: var(--up-soft); }
+.calendar .loss { color: var(--down-text); background: var(--down-soft); }
+.calendar .flat { background: var(--pill); }
+.calendar button[aria-pressed=true] { outline: 2px solid var(--accent); }
+.subtotal { font-size: 12px; margin: 14px 0 4px; flex-wrap: wrap; }
+.lobby .market-list { overflow: hidden; }
+.lobby .coin-row { background: transparent; }
+.lobby .coin-row:active { background: var(--pill); }
+.lobby .realtime-notice-lead, .lobby .realtime-notice-chevron, .lobby .realtime-notice-timer {
+  color: var(--accent);
+}
+.lobby .realtime-notice-dot { background: var(--brand-gold); }
+.lobby .realtime-notice-timer { background: var(--brand-gold-soft); }
+.room-view .room-price-hero {
+  margin: 6px 10px;
+  border-radius: 16px;
+  background: var(--card);
+  border: 1px solid var(--line-soft);
+}
+.room-view { background: var(--canvas); }

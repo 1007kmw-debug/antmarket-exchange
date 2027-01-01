@@ -462,55 +462,7 @@ export function MarketTab({
       )}
 
       {marketSubTab === 'graveyard' && (
-        <div className="graveyard-list">
-          {m.graveyard.length === 0 ? (
-            <div className="market-hint center-pad">아직 상장폐지된 시즌 기록이 없습니다.</div>
-          ) : (
-            m.graveyard.map((g, idx) => {
-              const def = COIN_BY_ID[g.coinId]
-              return (
-                <div key={`${g.coinId}-${g.season}-${idx}`} className="graveyard-card tabular">
-                  <div className="graveyard-head">
-                    <strong className="graveyard-title">
-                      {def && <AssetBadge coin={def} size={18} />}
-                      <span>{g.name}</span>
-                      {def?.delistable && <span className="season-ver-badge tabular" aria-label={`시즌 ${g.season}`}>
-                        {g.season}.0
-                      </span>}
-                      <span className="muted-text graveyard-ticker">{g.ticker}</span>
-                    </strong>
-                  </div>
-                  <div className="graveyard-metrics">
-                    <div>
-                      <span>마지막 거래가</span>
-                      <strong>{formatPriceBean(g.lastTradingPrice)}</strong>
-                    </div>
-                    <div>
-                      <span>최고가</span>
-                      <strong className="color-up">{formatPriceBean(g.peakPrice)}</strong>
-                    </div>
-                    <div className="right">
-                      <span>최다 물림 ({formatChartTime(g.survivalSec)})</span>
-                      <strong className="color-down">
-                        {g.mostTrapped
-                          ? `${g.mostTrapped.name} -${formatBean(g.mostTrapped.loss)}`
-                          : '-'}
-                      </strong>
-                    </div>
-                  </div>
-                  {g.receipt && (
-                    <div className={`graveyard-my ${g.receipt.pnl >= 0 ? 'up' : 'down'}`}>
-                      <span>내 기록 ({g.receipt.label})</span>
-                      <strong>
-                        {formatSignedBean(g.receipt.pnl)}
-                      </strong>
-                    </div>
-                  )}
-                </div>
-              )
-            })
-          )}
-        </div>
+        <Graveyard m={m}/>
       )}
 
       {marketSubTab === 'upcoming' && (
@@ -552,5 +504,59 @@ export function MarketTab({
         </div>
       )}
     </>
+  )
+}
+
+export function Graveyard({ m }: { m: MarketState }) {
+  return (
+    <div className="graveyard-list">
+      {m.graveyard.length === 0 ? (
+        <div className="market-hint center-pad">아직 상장폐지된 시즌 기록이 없습니다.</div>
+      ) : (
+        m.graveyard.map((g, idx) => {
+          const def = COIN_BY_ID[g.coinId]
+          return (
+            <div key={`${g.coinId}-${g.season}-${idx}`} className="graveyard-card tabular">
+              <div className="graveyard-head">
+                <strong className="graveyard-title">
+                  {def && <AssetBadge coin={def} size={18} />}
+                  <span>{g.name}</span>
+                  {def?.delistable && <span className="season-ver-badge tabular" aria-label={`시즌 ${g.season}`}>
+                    {g.season}.0
+                  </span>}
+                  <span className="muted-text graveyard-ticker">{g.ticker}</span>
+                </strong>
+              </div>
+              <div className="graveyard-metrics">
+                <div>
+                  <span>마지막 거래가</span>
+                  <strong>{formatPriceBean(g.lastTradingPrice)}</strong>
+                </div>
+                <div>
+                  <span>최고가</span>
+                  <strong className="color-up">{formatPriceBean(g.peakPrice)}</strong>
+                </div>
+                <div className="right">
+                  <span>최다 물림 ({formatChartTime(g.survivalSec)})</span>
+                  <strong className="color-down">
+                    {g.mostTrapped
+                      ? `${g.mostTrapped.name} -${formatBean(g.mostTrapped.loss)}`
+                      : '-'}
+                  </strong>
+                </div>
+              </div>
+              {g.receipt && (
+                <div className={`graveyard-my ${g.receipt.pnl >= 0 ? 'up' : 'down'}`}>
+                  <span>내 기록 ({g.receipt.label})</span>
+                  <strong>
+                    {formatSignedBean(g.receipt.pnl)}
+                  </strong>
+                </div>
+              )}
+            </div>
+          )
+        })
+      )}
+    </div>
   )
 }
