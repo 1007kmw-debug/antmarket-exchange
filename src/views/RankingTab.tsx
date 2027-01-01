@@ -1,6 +1,6 @@
 import { Metric, pnlTone } from './Records'
 import { useState } from 'react'
-import { formatBean } from '../currency'
+import { formatBean, formatCompactBean } from '../currency'
 import { formatSignedBean } from '../uiFormat'
 import { tiers, tierLabels, rate, timeLeft, useLeagueRead, type Board, type LeagueUI, type Standing } from '../leagueApi'
 import { Segments } from './Lobby'
@@ -90,11 +90,11 @@ export function RankingTab({ league, openDuel }: { league: LeagueUI; openDuel: (
         <div className="contest-prizes">
           {contest.rewards.map((beans, i) => <div key={i}><small>{i + 1}위</small>{formatBean(beans)}</div>)}
         </div>
-        <p>참가 후 총자산 수익률로 시상해요. 보너스 콩도 총자산에 포함돼요.</p>
+        <p>참가만 해도 <b>+{formatCompactBean(contest.joinReward)}</b>을 즉시 받아요. 참가 직후 자산 기준 수익률(0.00% 시작)로 공정하게 겨뤄요.</p>
         {contest.previousRank && <Metric label="지난 대회 · 보너스 지급 완료">{contest.previousRank}위</Metric>}
         {contest.stats ? <Metric label="참가 중 · 내 수익률" pnl={contest.stats.returnRate}>{rate(contest.stats.returnRate)}</Metric> :
           <button className="amber league-cta" disabled={league.busy || !live}
-            onClick={() => league.post('/contest/join', { tier: contest.tier }, tierLabels[tierIndex] + ' 야수왕 대회에 참가했어요.')}>대회 참가하기</button>}
+            onClick={() => league.post('/contest/join', { tier: contest.tier }, `${tierLabels[tierIndex]} 야수왕 대회 참가! +${formatCompactBean(contest.joinReward)} 지급`)}>대회 참가하기 (참가만 해도 +{formatCompactBean(contest.joinReward)})</button>}
       </>}
       {scope === 2 && <button className="amber league-cta" onClick={openDuel}>
         {active ? '대결 코드 확인' : '친구와 대결하기'}

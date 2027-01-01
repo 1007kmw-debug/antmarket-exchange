@@ -31,10 +31,20 @@ const rewards: Record<Tier, [number, number, number]> = {
   weekly: [5_000_000, 2_500_000, 1_000_000],
   monthly: [20_000_000, 10_000_000, 5_000_000]
 }
-const INVITE = 30000
-const HIT = 50000
+const joinRewards: Record<Tier, number> = {
+  daily: 300_000,
+  weekly: 1_000_000,
+  monthly: 3_000_000
+}
+const INVITE = 1_000_000
+const INVITE_CAP = 20
+const HIT = 300_000
+const HIT_STEP = 100_000
+const HIT_MAX = 1_000_000
+const predictionReward = (priorStreak: number) =>
+  Math.min(HIT_MAX, HIT + Math.max(0, priorStreak) * HIT_STEP)
 type Vote = 'long' | 'short'
-type Mark = { asset: number; hits: number; at: number }
+type Mark = { asset: number; hits: number; at: number; offset?: number }
 type Player = { id: string; publicId: string; nickname: string; asset: number }
 type Duel = {
   code: string
@@ -65,6 +75,7 @@ export type LeagueState = {
   mine: Map<string, string>
   invites: Map<string, string>
   owners: Map<string, string>
+  inviteCounts?: Map<string, number>
   redeemed: Set<string>
   pending: Payment[]
 }
@@ -123,7 +134,7 @@ function mark(player: Player, hits: Map<string, number>, at: number): Mark {
 }
 
 function changes(start: Mark, end: Mark) {
-  const profit = end.asset - start.asset
+  const profit = end.asset - start.asset - (start.offset ?? 0)
   return { profit, returnRate: start.asset > 0 ? profit / start.asset * 100 : 0,
     prediction: end.hits - start.hits, asset: end.asset, startAsset: start.asset }
 }
@@ -244,10 +255,11 @@ export class League {
       for (const [user, vote] of s.votes) {
         let bonus = 0
         if (direction === vote) {
-          const streak = (s.streaks.get(user) ?? 0) + 1
+          const prevStreak = s.streaks.get(user) ?? 0
+          const streak = prevStreak + 1
           streaks.set(user, streak)
           s.hits.set(user, (s.hits.get(user) ?? 0) + 1)
-          bonus = HIT + Math.min(5, streak - 1) * 10000
+          bonus = predictionReward(prevStreak)
           s.pending.push({ user, id: 'league:vote:' + s.day + ':' + user, at: s.close, beans: bonus })
         }
         s.results.set(user, { day: s.day, direction, price, vote, bonus })
@@ -350,16 +362,20 @@ export class League {
       return { day: s.day, endsAt: s.close, remainingMs: s.close - now, coinId: coin.id, name: coin.name,
         reference: s.reference, price: coin.basePrice * this.market.rooms[coin.id].mult,
         participants: total, longPct, shortPct: 100 - longPct, choice: s.votes.get(user) ?? null,
-        streak, reward: HIT + Math.min(streak, 5) * 10000, previous: s.results.get(user) ?? null }
+        streak, reward: predictionReward(streak), previous: s.results.get(user) ?? null }
     }
     if (path.startsWith('/api/referral/')) {
+      const counts = s.inviteCounts ??= new Map()
       if (path.endsWith('/redeem')) {
         const owner = s.owners.get(inputCode(data.code))
         check(owner && owner !== user, '다른 야수의 초대 코드를 확인해 주세요.')
         check(!s.redeemed.has(user), '이미 초대 코드를 등록했어요.')
         s.redeemed.add(user)
-        for (const recipient of [user, owner]) {
-          s.pending.push({ user: recipient, beans: INVITE, id: 'league:invite:' + user + ':' + recipient, at: now })
+        s.pending.push({ user, beans: INVITE, id: 'league:invite:' + user + ':' + user, at: now })
+        const count = counts.get(owner) ?? 0
+        if (count < INVITE_CAP) {
+          counts.set(owner, count + 1)
+          s.pending.push({ user: owner, beans: INVITE, id: 'league:invite:' + user + ':' + owner, at: now })
         }
       }
       if (!s.invites.has(user)) {
@@ -369,7 +385,13 @@ export class League {
         await this.save(s)
       } else if (s.pending.length) await this.save(s)
       await this.flush(s)
-      return { code: s.invites.get(user)!, redeemed: s.redeemed.has(user), reward: INVITE }
+      return {
+        code: s.invites.get(user)!,
+        redeemed: s.redeemed.has(user),
+        reward: INVITE,
+        inviteCount: counts.get(user) ?? 0,
+        inviteCap: INVITE_CAP
+      }
     }
     if (path === '/api/duel/mine' && !s.mine.has(user)) return { status: 'none' }
     const p = (await this.players(user)).get(user)
@@ -378,12 +400,28 @@ export class League {
     if (path.startsWith('/api/contest/')) {
       const joining = path.endsWith('/join')
       const tier = parseTier(joining ? data.tier : q.get('tier') ?? undefined)
+      let latest = current
       if (joining) {
         const starts = entrants(s, tier)
         check(!starts.has(user), '이미 참가했어요.')
         check(current.asset > 0, '보유 콩을 확인해 주세요.')
-        starts.set(user, current)
+        const bonus = joinRewards[tier]
+        const endsAt = contestEnd(s, tier)
+        latest = { ...current, asset: current.asset + bonus }
+        starts.set(user, latest)
+        for (const other of tiers) {
+          if (other === tier) continue
+          const prev = entrants(s, other).get(user)
+          if (prev) prev.offset = (prev.offset ?? 0) + bonus
+        }
+        const activeDuel = s.duels.get(s.mine.get(user) ?? '')
+        if (activeDuel && !activeDuel.final) {
+          const duelStart = activeDuel.starts.get(user)
+          if (duelStart) duelStart.offset = (duelStart.offset ?? 0) + bonus
+        }
+        s.pending.push({ user, beans: bonus, id: `league:join:${tier}:${endsAt}:${user}`, at: now })
         await this.save(s)
+        await this.flush(s)
       }
       const summaries = tiers.map(track => {
         const starts = entrants(s, track)
@@ -391,8 +429,8 @@ export class League {
         const previous = s.winners?.[track] ?? (track === 'monthly' && s.champion ? [s.champion] : [])
         const place = previous.indexOf(p.publicId) + 1
         return { tier: track, participants: starts.size, endsAt: contestEnd(s, track),
-          rewards: rewards[track], reward: rewards[track][0], joined: !!start,
-          stats: start ? changes(start, current) : null, champion: place === 1, previousRank: place || null }
+          rewards: rewards[track], reward: rewards[track][0], joinReward: joinRewards[track], joined: !!start,
+          stats: start ? changes(start, latest) : null, champion: place === 1, previousRank: place || null }
       })
       return { month: s.day.slice(0, 7), ...summaries.find(entry => entry.tier === tier), tiers: summaries }
     }

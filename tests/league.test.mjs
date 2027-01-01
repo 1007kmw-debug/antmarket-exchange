@@ -23,20 +23,23 @@ test('monthly return uses equity at join, keeps query parameters and freezes the
   await a.call('orders/open', { coinId: 'mon', side: 'long', leverage: 1, marginBeans: 100000 })
   fx.hub.market.rooms.mon.mult = 1.1
   const joined = await a.call('contest/join', { asset: 1 })
-  assert.equal(joined.stats.startAsset, 1010000)
+  assert.equal(joined.joinReward, 3000000)
+  assert.equal(joined.stats.startAsset, 4010000)
+  assert.equal(joined.stats.profit, 0)
+  assert.equal(joined.stats.returnRate, 0)
   await a.call('contest/join', {}, 400)
   fx.hub.market.rooms.mon.mult = 1.2
   const rank = await b.call('rankings?scope=contest&period=month&metric=profit')
   assert.equal(rank.participants, 1)
   assert.equal(rank.me, null)
   assert.equal(rank.rankings[0].value, 10000)
-  assert.equal(rank.rankings[0].returnRate, 10000 / 1010000 * 100)
+  assert.equal(rank.rankings[0].returnRate, 10000 / 4010000 * 100)
   assert.equal((await a.call('rankings?scope=all&period=all&metric=asset')).me.rank, 1)
   await a.call('rankings?scope=no', undefined, 400)
   fx.advanceTime(joined.endsAt - fx.getNow())
   assert.equal((await a.call('contest/current')).participants, 0)
   fx.restart()
-  assert.equal(await a.balance(), 900000 + joined.reward)
+  assert.equal(await a.balance(), 900000 + 3000000 + joined.reward)
   assert.equal((await a.call('contest/current')).champion, true)
 })
 
@@ -60,7 +63,7 @@ test('prediction serializes votes, rolls at KST midnight and pays streak once ac
     assert.equal(today.streak, streak)
     assert.equal(today.choice, null)
     fx.restart()
-    assert.equal(await a.balance(), streak === 1 ? 1050000 : 1110000)
+    assert.equal(await a.balance(), streak === 1 ? 1300000 : 1700000)
     assert.equal(await b.balance(), 1000000)
   }
   assert.equal((await a.call('rankings?metric=prediction&period=all')).me.value, 2)
@@ -213,7 +216,7 @@ test('three independent KST rounds pay nine places once on a shared Monday month
       assert.equal(track.joined, false)
       assert.equal(track.previousRank, i < 3 ? i + 1 : null)
     }
-    assert.equal(await u.balance(), 1000400 - i + [26000000, 13000000, 6300000, 0][i])
+    assert.equal(await u.balance(), 1000400 + 4300000 - i + [26000000, 13000000, 6300000, 0][i])
   }
   const ledger = fx.sql.prepare("SELECT id, amount_delta FROM ledger_entries WHERE id LIKE 'league:contest:%'").all()
   assert.equal(ledger.length, 9)
@@ -244,7 +247,7 @@ test('each track keeps its own entry equity and resets only on its KST boundary'
     fx.restart()
     const current = await a.call('contest/current')
     assert.deepEqual(current.tiers.map(x => x.joined), tiers.map((_, j) => j > i))
-    assert.equal(await a.balance(), 1000300 + [1000000, 6000000, 26000000][i])
+    assert.equal(await a.balance(), 1000300 + 4300000 + [1000000, 6000000, 26000000][i])
   }
 })
 
@@ -358,4 +361,93 @@ test('authorized reset only clears league state once, with no settlement or mark
   assert.equal((await reset()).status, 409)
   assert.deepEqual(await fx.checkpoint('league-v1'), after)
   assert.equal((await a.call('contest/current?tier=weekly')).joined, true)
+})
+
+test('referral pays 1,000,000 to both sides and caps inviter rewards at 20 invites', async t => {
+  const fx = createFixture(t)
+  const inviter = await member(fx)
+  const ref = await inviter.call('referral/me')
+  assert.equal(ref.reward, 1000000)
+  assert.equal(ref.inviteCap, 20)
+  assert.equal(ref.inviteCount, 0)
+
+  for (let i = 1; i <= 21; i++) {
+    const ipHeader = { 'cf-connecting-ip': `198.51.100.${i}` }
+    const guestRes = await fx.sendApi('session/guest', 'POST', '', {}, ipHeader)
+    assert.equal(guestRes.status, 200)
+    const cookie = guestRes.headers.get('set-cookie').split(';')[0]
+    const redeemRes = await fx.sendApi('referral/redeem', 'POST', cookie, { code: ref.code }, ipHeader)
+    assert.equal(redeemRes.status, 200)
+    const portfolioRes = await fx.sendApi('portfolio', 'GET', cookie, undefined, ipHeader)
+    assert.equal((await portfolioRes.json()).wallet.cashBeans, 2000000)
+  }
+
+  const finalRef = await inviter.call('referral/me')
+  assert.equal(finalRef.inviteCount, 20)
+  assert.equal(await inviter.balance(), 1000000 + 20 * 1000000)
+})
+
+test('contest join grants instant bonuses with 0.00% start and preserves other track returns', async t => {
+  const fx = createFixture(t)
+  const a = await member(fx)
+  const monthly = await a.call('contest/join', { tier: 'monthly' })
+  assert.equal(monthly.joinReward, 3000000)
+  assert.equal(monthly.stats.startAsset, 4000000)
+  assert.equal(monthly.stats.profit, 0)
+  assert.equal(monthly.stats.returnRate, 0)
+  assert.equal(await a.balance(), 4000000)
+
+  fx.sql.prepare('UPDATE wallets SET cash=cash+400000 WHERE user_id=?').run(a.internalId)
+
+  const weekly = await a.call('contest/join', { tier: 'weekly' })
+  assert.equal(weekly.joinReward, 1000000)
+  assert.equal(weekly.stats.profit, 0)
+  assert.equal(weekly.stats.returnRate, 0)
+  assert.equal(await a.balance(), 5400000)
+
+  const daily = await a.call('contest/join', { tier: 'daily' })
+  assert.equal(daily.joinReward, 300000)
+  assert.equal(daily.stats.profit, 0)
+  assert.equal(daily.stats.returnRate, 0)
+  assert.equal(await a.balance(), 5700000)
+
+  const check = await a.call('contest/current')
+  const byTier = Object.fromEntries(check.tiers.map(x => [x.tier, x]))
+  assert.equal(byTier.monthly.stats.profit, 400000)
+  assert.equal(byTier.monthly.stats.returnRate, 10)
+  assert.equal(byTier.weekly.stats.profit, 0)
+  assert.equal(byTier.weekly.stats.returnRate, 0)
+  assert.equal(byTier.daily.stats.profit, 0)
+  assert.equal(byTier.daily.stats.returnRate, 0)
+
+  fx.restart()
+  await a.call('contest/join', { tier: 'daily' }, 400)
+  assert.equal(await a.balance(), 5700000)
+
+  fx.advanceTime(daily.endsAt - fx.getNow())
+  await fx.hub.alarm()
+  const nextDaily = await a.call('contest/join', { tier: 'daily' })
+  assert.equal(nextDaily.stats.profit, 0)
+  assert.equal(nextDaily.stats.returnRate, 0)
+  assert.equal(await a.balance(), 5700000 + 1000000 + 300000)
+})
+
+test('prediction rewards scale from 300,000 up to a 1,000,000 streak cap', async t => {
+  const fx = createFixture(t)
+  const a = await member(fx)
+  const expected = [300000, 400000, 500000, 600000, 700000, 800000, 900000, 1000000, 1000000]
+  let total = 1000000
+
+  for (const reward of expected) {
+    const today = await a.call('prediction/today')
+    assert.equal(today.reward, reward)
+    await a.call('prediction/vote', { side: 'long', day: today.day })
+    fx.hub.market.rooms[today.coinId].mult *= 1.05
+    fx.advanceTime(today.endsAt - fx.getNow())
+    await fx.hub.alarm()
+    total += reward
+    assert.equal(await a.balance(), total)
+  }
+
+  assert.equal((await a.call('prediction/today')).reward, 1000000)
 })

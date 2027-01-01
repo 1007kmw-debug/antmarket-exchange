@@ -1,6 +1,6 @@
 import { Metric, pnlTone } from './Records'
 import { useState } from 'react'
-import { formatBean, formatPriceBean } from '../currency'
+import { formatBean, formatCompactBean, formatPriceBean } from '../currency'
 import type { MarketState } from '../engine'
 import { TrophyNavIcon, WaveBoltIcon } from '../Icons'
 import { tierLabels, tiers, rate, timeLeft, useLeagueRead, type LeagueUI, type Prediction, type Referral } from '../leagueApi'
@@ -26,7 +26,7 @@ function CodeInput({ league, duel, done }: Props & { duel?: boolean; done?: () =
   return <form className="league-input" onSubmit={async e => {
     e.preventDefault()
     const ok = await league.post(duel ? '/duel/join' : '/referral/redeem', { code },
-      duel ? '24시간 대결을 시작했어요.' : '두 계좌에 초대 보너스가 쌓였어요.')
+      duel ? '24시간 대결을 시작했어요.' : '두 계좌에 각각 1,000,000콩이 지급됐어요.')
     if (ok) { change(''); done?.() }
   }}>
     <input aria-label={duel ? '대결 코드' : '초대 코드'} placeholder="코드 6자리" maxLength={6}
@@ -43,9 +43,12 @@ export function InviteCards({ league }: Props) {
   const invite = result?.data
   return <>
     <section data-tour-id="invite" className="section-card">
-      <h3>친구 초대</h3>
+      <div className="pair invite-head">
+        <h3>친구 초대</h3>
+        <span className="reward-pill">+{formatCompactBean(invite?.reward ?? 1_000_000)}</span>
+      </div>
       {invite ? <>
-        <p>친구가 내 코드를 등록하면 둘 다 {formatBean(invite.reward)}을 받아요.</p>
+        <p>친구가 내 코드를 등록하면 둘 다 {formatBean(invite.reward)}을 받아요.{invite.inviteCap ? ` (초대 보상 최대 ${invite.inviteCap}회 · ${invite.inviteCount ?? 0}/${invite.inviteCap})` : ''}</p>
         <CodeBox code={invite.code} league={league}/>
       </> : <p>{result?.failed ? '초대 코드를 불러오지 못했어요.' : league.message}</p>}
     </section>
@@ -92,8 +95,8 @@ function ContestSummary({ league, rank, hidden }: Pick<Links, 'league' | 'rank'>
       }}>
         <b>{tierLabels[i]}</b>
         <span><b>{track.participants}명</b> · {hidden === undefined
-          ? <>1위 <b>{formatBean(track.rewards[0])}</b></> : <b>{timeLeft(track.endsAt, league.now)}</b>}</span>
-        <strong className={hidden === false ? pnlTone(track.stats?.returnRate) : ''}>{!track.stats ? '참가하기' : hidden === false ? rate(track.stats.returnRate) : '참가 중'} ›</strong>
+          ? <>1위 <b>{formatCompactBean(track.rewards[0])}</b></> : <b>{timeLeft(track.endsAt, league.now)}</b>}</span>
+        <strong className={hidden === false ? pnlTone(track.stats?.returnRate) : ''}>{!track.stats ? `참가 +${formatCompactBean(track.joinReward)}` : hidden === false ? rate(track.stats.returnRate) : '참가 중'} ›</strong>
       </button>
     })}
   </div>
@@ -144,6 +147,7 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
   return <div data-tour-id="games">
     <section className="section-card league-open">
       <h3><TrophyNavIcon size={18}/> 열린 대회 · 대결</h3>
+      <p className="league-note">참가만 해도 일간 +30만콩 · 주간 +100만콩 · 월간 +300만콩을 즉시 받아요.</p>
       <ContestSummary league={league} rank={rank}/>
       <button data-tour-demo className="pair" onClick={openDuel}><b>친구와 대결하기</b>
         <span>{duel?.status === 'active' ? '진행 중' : duel?.status === 'waiting' ? '코드 확인' : '코드 입장 · 만들기'} ›</span>
@@ -163,7 +167,7 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
           <span>기준가<b>{formatPriceBean(prediction.reference)}</b></span>
           <span>현재가<b>{formatPriceBean(coin && room ? coin.basePrice * room.mult : prediction.price)}</b></span>
         </div>
-        <p>한국 시간 자정에 기준가와 비교해요. 보합은 적중에서 제외돼요. 연속 적중할 때마다 1만 콩씩 늘어 최대 10만 콩을 받아요.</p>
+        <p>한국 시간 자정에 기준가와 비교해요. 보합은 적중에서 제외돼요. 맞히면 +30만콩~100만콩을 받아요 (연속 적중 시 10만콩씩 증가).</p>
         <div className="vote-actions">
           {(['long', 'short'] as const).map((side, i) =>
             <button key={side} aria-pressed={prediction.choice === side}

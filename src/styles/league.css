@@ -1,4 +1,23 @@
 .league-open h3 svg, .prediction .pair svg { color: var(--accent); }
+.invite-head { align-items: center; }
+.reward-pill {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--brand-gold-soft);
+  border: 1px solid var(--brand-gold-border);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.league-note {
+  margin: 6px 0 4px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: keep-all;
+}
 .league-open > .pair { padding: 11px 0; }
 .league-open > button.pair { padding-bottom: 2px; border-top: 1px solid var(--line-soft); }
 .league-cta, .league-input button, .league-code button {

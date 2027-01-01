@@ -8,7 +8,7 @@ export const tiers = ['daily', 'weekly', 'monthly'] as const
 export const tierLabels = ['일간', '주간', '월간']
 type Track = {
   tier: typeof tiers[number]; participants: number; endsAt: number; joined: boolean
-  rewards: number[]; stats: Stats | null; previousRank: number | null
+  rewards: number[]; joinReward: number; stats: Stats | null; previousRank: number | null
 }
 type Contest = Track & { tiers: Track[] }
 type Duel = { status: 'none' } | {
@@ -20,7 +20,7 @@ export type Prediction = {
   streak: number; reward: number
   previous: { day: string; direction: 'long' | 'short' | 'flat'; bonus: number } | null
 }
-export type Referral = { code: string; redeemed: boolean; reward: number }
+export type Referral = { code: string; redeemed: boolean; reward: number; inviteCount?: number; inviteCap?: number }
 
 export function useLeagueRead<T>(path: string | null, revision: number, interval = 6000) {
   const [result, setResult] = useState<{ path: string; data?: T; failed?: boolean }>()
