@@ -8,6 +8,7 @@ import {
   type MarketState
 } from '../engine'
 import { formatBean, formatPriceBean, formatSignedPercent } from '../currency'
+import { calcRefChangePct, getCoinRefPrice } from '../dailyOpen'
 import { formatChartTime, getRoomLivePrice } from '../chartUtils'
 import { DAILY_MISSIONS } from '../missions'
 import type { MissionView } from '../missionSync'
@@ -99,7 +100,13 @@ export function MarketTab({
       return arr.filter(c => favorites.includes(c.id))
     }
     if (sort === 'hot') {
-      arr.sort((a, b) => (m.rooms[b.id]?.mult ?? 0) - (m.rooms[a.id]?.mult ?? 0))
+      const pctOf = (c: (typeof arr)[number]) => {
+        const room = m.rooms[c.id]
+        if (!room || room.status === 'delisted') return -Infinity
+        const refPrice = getCoinRefPrice(m, c.id, c.basePrice)
+        return calcRefChangePct(getRoomLivePrice(room, c.basePrice), refPrice)
+      }
+      arr.sort((a, b) => pctOf(b) - pctOf(a))
     } else if (sort === 'risk') {
       return arr.filter(c => c.risk === 'high')
     } else if (sort === 'holding') {
@@ -321,8 +328,9 @@ export function MarketTab({
                   !!m.activeEvent &&
                   (m.activeEvent.theme === 'all' || m.activeEvent.theme === coin.theme)
                 const isDelisted = room.status === 'delisted'
+                const refPrice = getCoinRefPrice(m, coin.id, coin.basePrice)
                 const price = isDelisted ? 0 : getRoomLivePrice(room, coin.basePrice)
-                const pct = (price / coin.basePrice - 1) * 100
+                const pct = isDelisted ? -100 : calcRefChangePct(price, refPrice)
                 const posPct =
                   pos && !isDelisted
                     ? ((calcPositionValue(pos, room.mult) - pos.stake) / Math.max(1, pos.stake)) * 100

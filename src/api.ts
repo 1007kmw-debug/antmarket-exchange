@@ -14,11 +14,12 @@ import { COPY } from './copy.ts'
 import type { MissionId } from './missions.ts'
 export type { MissionId } from './missions.ts'
 import type {
+  EmergencyRescueResponse, EmergencyRescueStatus,
   MissionsResponse, MissionClaimResponse,
   LeaderboardResponse, PortfolioResponse, PortfolioUpdatePayload, OpenOrderRequest, CloseOrderRequest, TpSlPatch
 } from '../worker/contract'
 export type {
-  DailyMissionDto, MissionsResponse, MissionClaimResponse,
+  DailyMissionDto, EmergencyRescueResponse, EmergencyRescueStatus, MissionsResponse, MissionClaimResponse,
   WalletDto, ServerPositionDto, TradeReceiptDto, PortfolioResponse, LeaderboardResponse,
   PortfolioSnapshotPayload, PortfolioUpdatePayload, OpenOrderRequest, CloseOrderRequest, TpSlPatch
 } from '../worker/contract'
@@ -237,6 +238,10 @@ export const updatePositionTpSl = (coinId: string, patch: TpSlPatch) =>
   requestApi<PortfolioUpdatePayload>('/positions/' + encodeURIComponent(coinId) + '/tpsl', 'PATCH', patch)
 export const requestWalletRescue = (idempotencyKey?: string) =>
   requestApi<PortfolioUpdatePayload>('/wallet/rescue', 'POST', { idempotencyKey })
+export const fetchEmergencyRescueStatus = () =>
+  requestApi<EmergencyRescueStatus>('/wallet/emergency-rescue')
+export const requestEmergencyRescue = (idempotencyKey?: string) =>
+  requestApi<EmergencyRescueResponse>('/wallet/emergency-rescue', 'POST', { idempotencyKey })
 export async function createGuestSession(guestId?: string) {
   const session = await requestApi<GuestSession>('/session/guest', 'POST', guestId ? { guestId } : {})
   await rememberSession(session.sessionToken)

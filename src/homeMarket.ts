@@ -1,4 +1,5 @@
 import { COIN_POOL, type CoinDef, type CoinTheme } from './coins.ts'
+import { calcRefChangePct, getCoinRefPrice } from './dailyOpen.ts'
 import type { MarketState } from './engine.ts'
 
 export type ThemeFilter = 'all' | CoinTheme | 'ultra'
@@ -37,8 +38,11 @@ export function marketQuotes(m: MarketState): Quote[] {
     const trading = !halted && room.phase === 'flying'
     const mult = trading ? room.mult : 1
     if (!Number.isFinite(mult) || mult <= 0) continue
+    const refPrice = getCoinRefPrice(m, coin.id, coin.basePrice)
+    const price = trading ? mult * coin.basePrice : refPrice
+    const pct = trading ? calcRefChangePct(price, refPrice) : 0
     quotes.push({
-      coin, trading, halted, price: mult * coin.basePrice, pct: (mult - 1) * 100,
+      coin, trading, halted, price, pct,
       history: room.sparkline, volatility: volatility(room.sparkline)
     })
   }
@@ -193,10 +197,11 @@ export class MoveLog {
       if (!latest || latest.id === this.liquidations.get(id)) continue
       for (const liq of room.liquidations) {
         if (liq.id === this.liquidations.get(id)) break
+        const refPrice = getCoinRefPrice(m, id, basePrice)
         added.push({
           id: key + ':liq:' + liq.id, ticker, at: now - Math.max(0, m.nowSec - liq.at) * 1000,
           label: '청산', detail: (liq.side === 'short' ? '숏' : '롱') + ' 청산 · 기준가 대비',
-          pct: (liq.price / basePrice - 1) * 100
+          pct: calcRefChangePct(liq.price, refPrice)
         })
       }
       this.liquidations.set(id, latest.id)

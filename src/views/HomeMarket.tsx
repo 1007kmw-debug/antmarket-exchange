@@ -83,7 +83,7 @@ function HeatMap({ quotes, open }: { quotes: Quote[], open: Open }) {
     <div className="heat-key">
       −6% <div>{[-6,-4,-2,0,2,4,6].map(n => <i key={n} style={{ background: tileColor(n) }}/>)}</div> +6%
     </div>
-    <p>기준가에서 멀어질수록 색이 짙어져요. 종목을 눌러 차트를 확인하세요.</p>
+    <p>오전 9시 기준가 대비 변동이 클수록 색이 짙어져요. 종목을 눌러 차트를 확인하세요.</p>
     {tiles.length > 8 && <button data-tour-demo className="map-expand" aria-expanded={expanded} onClick={() => expand(!expanded)}>
       {expanded ? '접기 ⌃' : '모두 펼치기 ⌄'}
     </button>}

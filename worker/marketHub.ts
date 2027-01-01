@@ -2,6 +2,7 @@ import { authorizedReset, League, leagueRoutes, resetPath, type LeagueState } fr
 import { COIN_BY_ID } from '../src/coins.ts'
 import { COPY, type CopyMode } from '../src/copy.ts'
 import { getRoomLivePrice } from '../src/chartUtils.ts'
+import { calcRefChangePct, kst09SessionDay, type DailyOpenSnapshot } from '../src/dailyOpen.ts'
 import {
   MAX_CANDLES,
   createMarket,
@@ -45,6 +46,12 @@ import type { D1Database } from './index.ts'
 import { Trading, OrderError, type Exit } from './trading.ts'
 import { settleSurvivors, type Halt } from './missions.ts'
 import { MarketDynamics, type AlertItem, type DynamicsSnapshot } from './marketDynamics.ts'
+import {
+  EMERGENCY_RESCUE_STORAGE_KEY,
+  computeEmergencyRescueStatus,
+  executeEmergencyRescue,
+  type EmergencyRescueStore
+} from './rescue.ts'
 
 type Checkpoint = { market: MarketState; pending: Exit[]; seq: number; dynamics?: DynamicsSnapshot; halts?: Halt[] }
 
@@ -80,8 +87,10 @@ interface LeagueResetTransaction {
 export interface DurableObjectStorage {
   transaction<T>(run: (tx: LeagueResetTransaction) => Promise<T>): Promise<T>
   get(key: 'league-v1'): Promise<LeagueState | undefined>
+  get(key: 'daily-open-v1'): Promise<DailyOpenSnapshot | undefined>
+  get(key: 'emergency-rescue-v1'): Promise<EmergencyRescueStore | undefined>
   get(key: string): Promise<Checkpoint | undefined>
-  put(key: string, value: Checkpoint | LeagueState): Promise<void>
+  put(key: string, value: Checkpoint | LeagueState | DailyOpenSnapshot | EmergencyRescueStore): Promise<void>
   getAlarm(): Promise<number | null>
   setAlarm(scheduledTime: number | Date): Promise<void>
   deleteAlarm(): Promise<void>
@@ -363,14 +372,18 @@ export function serializeCoinSummary(
   market: MarketState,
   coinId: string,
   serverTimeMs: number,
-  trading?: Trading
+  trading?: Trading,
+  dailyOpenMap?: Record<string, number>
 ): PublicCoinSummaryDto | null {
   const coin = COIN_BY_ID[coinId]
   const room = market.rooms[coinId]
   if (!coin || !room) return null
   const isDelisted = room.status === 'delisted'
+  const rawOpen = dailyOpenMap?.[coinId]
+  const hasDailyOpen = typeof rawOpen === 'number' && Number.isFinite(rawOpen) && rawOpen > 0
+  const refPrice = hasDailyOpen ? rawOpen : coin.basePrice
   const price = isDelisted ? 0 : getRoomLivePrice(room, coin.basePrice)
-  const changePct = isDelisted ? -100 : (price / coin.basePrice - 1) * 100
+  const changePct = isDelisted ? -100 : calcRefChangePct(price, refPrice)
   return {
     id: coin.id,
     ticker: coin.ticker,
@@ -383,6 +396,7 @@ export function serializeCoinSummary(
     riskLabel: coin.riskLabel,
     theme: coin.theme,
     basePrice: coin.basePrice,
+    ...(hasDailyOpen ? { dailyOpen: rawOpen } : {}),
     price,
     changePct,
     sparkline: room.sparkline.slice(-28),
@@ -414,11 +428,12 @@ export function serializeCoinSummary(
 export function serializeMarketSnapshot(
   market: MarketState,
   serverTimeMs: number,
-  trading?: Trading
+  trading?: Trading,
+  dailyOpenMap?: Record<string, number>
 ): MarketSnapshotPayload {
   const coins: PublicCoinSummaryDto[] = []
   for (const c of market.activeCoins) {
-    const dto = serializeCoinSummary(market, c.id, serverTimeMs, trading)
+    const dto = serializeCoinSummary(market, c.id, serverTimeMs, trading, dailyOpenMap)
     if (dto) coins.push(dto)
   }
   return {
@@ -468,6 +483,8 @@ export class MarketHub {
   private readonly league: League
   private readonly trading: Trading
   private readonly dynamics = new MarketDynamics()
+  private dailyOpen?: DailyOpenSnapshot
+  private emergencyRescue: EmergencyRescueStore = {}
   private tail = Promise.resolve()
   private loaded = false
 
@@ -618,6 +635,33 @@ export class MarketHub {
     return run
   }
 
+  private async syncDailyOpen(nowMs: number): Promise<void> {
+    const sessionDay = kst09SessionDay(nowMs)
+    if (!this.dailyOpen || this.dailyOpen.sessionDay !== sessionDay) {
+      const prices: Record<string, number> = {}
+      for (const c of this.market.activeCoins) {
+        const room = this.market.rooms[c.id]
+        prices[c.id] = room && room.status === 'active'
+          ? getRoomLivePrice(room, c.basePrice)
+          : c.basePrice
+      }
+      this.dailyOpen = { sessionDay, prices }
+      await this.ctx.storage.put('daily-open-v1', this.dailyOpen)
+      return
+    }
+    let dirty = false
+    for (const c of this.market.activeCoins) {
+      const existing = this.dailyOpen.prices[c.id]
+      if (typeof existing !== 'number' || !Number.isFinite(existing) || existing <= 0) {
+        this.dailyOpen.prices[c.id] = c.basePrice
+        dirty = true
+      }
+    }
+    if (dirty) {
+      await this.ctx.storage.put('daily-open-v1', this.dailyOpen)
+    }
+  }
+
   private serial<T>(action: () => Promise<T>): Promise<T> {
     return this.enqueue(async () => {
       if (!this.loaded) {
@@ -647,8 +691,11 @@ export class MarketHub {
           if (migrating || saved.halts?.length) await this.checkpoint([])
         }
         this.league.state = await this.ctx.storage.get('league-v1')
+        this.dailyOpen = await this.ctx.storage.get('daily-open-v1')
+        this.emergencyRescue = (await this.ctx.storage.get(EMERGENCY_RESCUE_STORAGE_KEY)) ?? {}
         this.loaded = true
       }
+      await this.syncDailyOpen(this.now())
       await this.league.advance(this.now())
       return action()
     })
@@ -701,6 +748,38 @@ export class MarketHub {
           const result = await this.league.request(user, url, data as Record<string, unknown>, now)
           const alarm = await this.ctx.storage.getAlarm()
           if (alarm == null || alarm > this.league.deadline) await this.ctx.storage.setAlarm(this.league.deadline)
+          return reply(result)
+        }
+        if (url.pathname === '/api/wallet/emergency-rescue' && request.method === 'GET') {
+          const snap = await this.trading.snapshot(user)
+          return reply(
+            computeEmergencyRescueStatus(
+              this.emergencyRescue[user],
+              snap.wallet,
+              snap.positions.length,
+              this.now()
+            )
+          )
+        }
+        if (url.pathname === '/api/wallet/emergency-rescue' && request.method === 'POST') {
+          const snap = await this.trading.snapshot(user)
+          const result = await executeEmergencyRescue({
+            db: this.env.DB,
+            store: this.emergencyRescue,
+            saveStore: () => this.ctx.storage.put(EMERGENCY_RESCUE_STORAGE_KEY, this.emergencyRescue),
+            user,
+            snapshot: snap,
+            nowMs: this.now(),
+            idempotencyKey: (data as Record<string, unknown>).idempotencyKey,
+            onCommitted: async payload => {
+              await this.trading.restore()
+              for (const ws of this.ctx.getWebSockets()) {
+                if (this.getAttachment(ws)?.userId === user) {
+                  this.send(ws, this.envelope('portfolio.update', payload))
+                }
+              }
+            }
+          })
           return reply(result)
         }
         if (url.pathname === '/api/orders/open') {
@@ -763,7 +842,7 @@ export class MarketHub {
       this.send(server, this.envelope('portfolio.snapshot', await this.trading.snapshot(userId), { serverTime }))
       this.send(
         server,
-        this.envelope('market.snapshot', serializeMarketSnapshot(this.market, serverTime, this.trading), {
+        this.envelope('market.snapshot', serializeMarketSnapshot(this.market, serverTime, this.trading, this.dailyOpen?.prices), {
           seq: this.seq,
           serverTime
         })
@@ -817,6 +896,8 @@ export class MarketHub {
     const pendingEvents: PendingRoomEvent[] = []
     const halts: Halt[] = []
     const serverTime = this.now()
+    await this.syncDailyOpen(serverTime)
+    let dailyOpenDirty = false
     // Share one sample buffer per subscribed room, never across seasons.
     const paths = new Map<string, number[]>()
     for (const socket of sockets) {
@@ -884,7 +965,11 @@ export class MarketHub {
             curRoom.roundNum > prev.roundNum)
         ) {
           this.dynamics.reset(prev.id)
-          const coinDto = serializeCoinSummary(this.market, curCoin.id, serverTime, this.trading)
+          if (this.dailyOpen) {
+            this.dailyOpen.prices[curCoin.id] = curCoin.basePrice
+            dailyOpenDirty = true
+          }
+          const coinDto = serializeCoinSummary(this.market, curCoin.id, serverTime, this.trading, this.dailyOpen?.prices)
           if (coinDto) {
             pendingEvents.push({
               kind: 'relisted',
@@ -929,9 +1014,13 @@ export class MarketHub {
       }
     }
 
+    if (dailyOpenDirty && this.dailyOpen) {
+      await this.ctx.storage.put('daily-open-v1', this.dailyOpen)
+    }
+
     const coinSummaries: PublicCoinSummaryDto[] = []
     for (const c of this.market.activeCoins) {
-      const dto = serializeCoinSummary(this.market, c.id, serverTime, this.trading)
+      const dto = serializeCoinSummary(this.market, c.id, serverTime, this.trading, this.dailyOpen?.prices)
       if (dto) coinSummaries.push(dto)
     }
     const activeEvent = serializeGlobalEvent(this.market.activeEvent, this.market.nowSec, serverTime)

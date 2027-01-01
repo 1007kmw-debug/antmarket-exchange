@@ -331,7 +331,8 @@ const routes = {
 
     const route = request.method + ' ' + url.pathname
     if (leagueRoutes.has(route) || ['GET /api/missions', 'GET /api/portfolio', 'GET /api/leaderboard', 'POST /api/orders/open',
-      'POST /api/orders/close', 'POST /api/wallet/rescue'].includes(route) ||
+      'POST /api/orders/close', 'POST /api/wallet/rescue',
+      'GET /api/wallet/emergency-rescue', 'POST /api/wallet/emergency-rescue'].includes(route) ||
       /^POST \/api\/missions\/[^/]+\/claim$/.test(route) ||
       /^PATCH \/api\/positions\/[\w-]+\/tpsl$/.test(route)) {
       try {

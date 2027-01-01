@@ -31,6 +31,7 @@ import {
   formatPriceBean,
   formatSignedPercent
 } from './currency'
+import { calcRefChangePct, getCoinRefPrice, hasMarketDailyOpen } from './dailyOpen'
 import { MarketAudio } from './audio'
 import type { ChartTheme } from './ChartCanvas'
 import { type TimeframeSec } from './chartTimeframe'
@@ -45,6 +46,7 @@ import {
   closeOrder,
   connectMarketSocket,
   fetchBlocks,
+  fetchEmergencyRescueStatus,
   fetchMe,
   fetchMissions,
   fetchPortfolio,
@@ -52,13 +54,14 @@ import {
   openOrder,
   reissueGuestSession,
   reportMessage,
-  requestWalletRescue,
+  requestEmergencyRescue,
   syncTraderScore,
   unblockUser,
   updatePositionTpSl,
   updateProfile,
   type Account,
   type ChatMessageDto,
+  type EmergencyRescueStatus,
   type MarketSocketClient,
   type MissionsResponse,
   type PortfolioUpdatePayload,
@@ -275,6 +278,13 @@ function useLazyRef<T>(create: () => T) {
   return ref as React.RefObject<T>
 }
 
+function formatCooldownMMSS(seconds: number): string {
+  const total = Math.max(0, Math.ceil(seconds))
+  const mm = String(Math.floor(total / 60)).padStart(2, '0')
+  const ss = String(total % 60).padStart(2, '0')
+  return `${mm}:${ss}`
+}
+
 function wsErrorMessage(err: WsErrorPayload): string {
   switch (err.code) {
     case 'CHAT_EMPTY':
@@ -393,6 +403,8 @@ export function App() {
   const [rescuePending, setRescuePending] = useState(false)
   const rescuePendingRef = useRef(false)
   const [serverRescueCooldownLeft, setServerRescueCooldownLeft] = useState(0)
+  const [emergencyRescue, setEmergencyRescue] = useState<EmergencyRescueStatus | null>(null)
+  const emergencyRescueRef = useRef<EmergencyRescueStatus | null>(null)
   const [myPublicId, setMyPublicId] = useState('')
   const myPublicIdRef = useRef('')
   const serverOffsetMsRef = useRef(0)
@@ -1181,9 +1193,11 @@ export function App() {
         fetchedPortfolioEpochRef.current = -1
         serverWalletRef.current = null
         serverPositionsRef.current = []
+        emergencyRescueRef.current = null
         setServerWallet(null)
         setServerPositions([])
         setServerRecentTrades([])
+        setEmergencyRescue(null)
         startAccountSession(session)
       } catch {
         if (!cancelled && !hasConnectedServerRef.current) syncMissionDay()
@@ -1315,10 +1329,9 @@ export function App() {
 
       if (hasConnectedServerRef.current) {
         const w = serverWalletRef.current
-        if (w && serverPositionsRef.current.length === 0 && w.cashBeans < 10_000) {
-          const leftMs = w.lastRescueAt == null
-            ? 0
-            : Math.max(0, w.lastRescueAt + RESCUE_DURATION_SEC * 1000 - (Date.now() + serverOffsetMsRef.current))
+        const er = emergencyRescueRef.current
+        if (w && serverPositionsRef.current.length === 0 && w.cashBeans < 10_000 && er && er.freeRemaining === 0 && er.nextAvailableAt != null) {
+          const leftMs = Math.max(0, er.nextAvailableAt - (Date.now() + serverOffsetMsRef.current))
           setServerRescueCooldownLeft(leftMs / 1000)
         } else {
           setServerRescueCooldownLeft(0)
@@ -1373,8 +1386,10 @@ export function App() {
         if (activeId && activeRoom && activeDef && activeRoom.status === 'active' && activeRoom.phase === 'flying') {
           const lp = display?.price ?? getRoomLivePrice(activeRoom, activeDef.basePrice)
           const formatted = formatPriceBean(lp)
-          const diff = lp - activeDef.basePrice
-          const lpPct = (diff / activeDef.basePrice) * 100
+          const refPrice = getCoinRefPrice(m, activeId, activeDef.basePrice)
+          const refLabel = hasMarketDailyOpen(m, activeId) ? '오전 9시 대비' : '기준가 대비'
+          const diff = lp - refPrice
+          const lpPct = calcRefChangePct(lp, refPrice)
           const toneClass = lpPct >= 400 ? 'hot' : lpPct >= 0 ? 'up' : 'down'
           if (headerPriceRef.current) {
             headerPriceRef.current.textContent = formatted
@@ -1395,7 +1410,7 @@ export function App() {
           lastHeroPriceRef.current = { coinId: activeId, formatted, price: lp }
           if (headerSubRef.current) {
             headerSubRef.current.className = `hero-diff tabular tone-${toneClass}`
-            headerSubRef.current.textContent = `기준가 대비 ${formatSignedBean(diff)} (${formatSignedPercent(lpPct)})`
+            headerSubRef.current.textContent = `${refLabel} ${formatSignedBean(diff)} (${formatSignedPercent(lpPct)})`
           }
         }
 
@@ -1526,11 +1541,34 @@ export function App() {
     }
   }, [isBankruptNow, rescueOpen])
 
+  const refreshEmergencyRescueStatus = useCallback(() => {
+    if (!hasConnectedServerRef.current || connStateRef.current !== 'live') return
+    void fetchEmergencyRescueStatus()
+      .then(status => {
+        emergencyRescueRef.current = status
+        setEmergencyRescue(status)
+        if (status.freeRemaining === 0 && status.nextAvailableAt != null) {
+          setServerRescueCooldownLeft(Math.max(0, status.nextAvailableAt - (Date.now() + serverOffsetMsRef.current)) / 1000)
+        } else {
+          setServerRescueCooldownLeft(0)
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (isServerBankrupt && connState === 'live') {
+      refreshEmergencyRescueStatus()
+    }
+  }, [isServerBankrupt, connState, refreshEmergencyRescueStatus])
+
   const openRescueModal = () => {
     liquidationNoticeRef.current = null
     setLiquidationNotice(null)
     setLiquidationDetail(null)
-    if (!isServerMode) {
+    if (isServerMode) {
+      refreshEmergencyRescueStatus()
+    } else {
       rescueActiveRef.current = true
       rescueStartRef.current = performance.now()
       rescueTapsRef.current = 0
@@ -1898,22 +1936,27 @@ export function App() {
     audioRef.current.unlock()
     const wallet = serverWalletRef.current
     const actionKey = 'rescue'
-    const idemKey = idempotencyRef.current.getOrCreate(actionKey, `rescue:${wallet?.rescueCount ?? 0}`)
+    const idemKey = idempotencyRef.current.getOrCreate(actionKey, `emergency-rescue:${wallet?.rescueCount ?? 0}`)
     rescuePendingRef.current = true
     setRescuePending(true)
-    void requestWalletRescue(idemKey)
+    void requestEmergencyRescue(idemKey)
       .then(res => {
         idempotencyRef.current.clear(actionKey)
+        emergencyRescueRef.current = res.rescue
+        setEmergencyRescue(res.rescue)
+        setServerRescueCooldownLeft(res.rescue.cooldownRemainingMs / 1000)
         handlersRef.current.applyServerPortfolio(res.wallet, res.positions, { receipt: res.receipt })
         handlersRef.current.handleServerFeedback(res, true)
+        setRescueOpen(false)
         setTick(v => v + 1)
       })
       .catch(err => {
         if (!idempotencyRef.current.isRetryableError(err)) {
           idempotencyRef.current.clear(actionKey)
         }
+        refreshEmergencyRescueStatus()
         showToast(
-          err instanceof ApiError ? err.message : '네트워크 오류로 파산 복구에 실패했어요.'
+          err instanceof ApiError ? err.message : '네트워크 오류로 긴급 콩 수혈에 실패했어요.'
         )
       })
       .finally(() => {
@@ -2289,7 +2332,7 @@ export function App() {
         hasLiquidationPopup: !!liquidationNotice
       }) && (
         <button type="button" className="rescue-banner" onClick={openRescueModal}>
-          잔고 부족 · 복구하기
+          잔고 부족 · 긴급 콩 수혈
         </button>
       )}
 
@@ -2438,7 +2481,7 @@ export function App() {
                       className="liq-rescue-btn"
                       onClick={openRescueModal}
                     >
-                      복구하기
+                      긴급 수혈
                     </button>
                   ) : (
                     <button
@@ -2506,8 +2549,10 @@ export function App() {
             </div>
             {(() => {
               const livePrice = displayedPrice ?? getRoomLivePrice(selectedRoom, selectedCoin.basePrice)
-              const diff = livePrice - selectedCoin.basePrice
-              const roomPct = (diff / selectedCoin.basePrice) * 100
+              const refPrice = getCoinRefPrice(m, selectedCoin.id, selectedCoin.basePrice)
+              const refLabel = hasMarketDailyOpen(m, selectedCoin.id) ? '오전 9시 대비' : '기준가 대비'
+              const diff = livePrice - refPrice
+              const roomPct = calcRefChangePct(livePrice, refPrice)
               const colorClass = isSelectedDelisted
                 ? 'muted'
                 : roomPct >= 400
@@ -2539,7 +2584,7 @@ export function App() {
                         : `최고가 ${formatPriceBean(selectedCoin.basePrice * selectedRoom.peakMult)} → 0${CURRENCY_UNIT}`
                       : selectedRoom.phase === 'countdown'
                         ? `상장 대기 ${Math.max(0, COUNTDOWN_SEC - selectedRoom.phaseElapsed).toFixed(1)}초 · 기준가 ${formatPriceBean(selectedCoin.basePrice)}`
-                        : `기준가 대비 ${formatSignedBean(diff)} (${formatSignedPercent(roomPct)})`}
+                        : `${refLabel} ${formatSignedBean(diff)} (${formatSignedPercent(roomPct)})`}
                   </div>
                 </>
               )
@@ -2662,6 +2707,8 @@ export function App() {
                 selectedRoom={selectedRoom}
                 selectedCoin={selectedCoin}
                 isSelectedDelisted={isSelectedDelisted}
+                refPrice={getCoinRefPrice(m, selectedCoin.id, selectedCoin.basePrice)}
+                hasDailyOpen={hasMarketDailyOpen(m, selectedCoin.id)}
               />
             )}
 
@@ -2897,6 +2944,7 @@ export function App() {
           selectedCoin={selectedCoin}
           selectedRoom={selectedRoom}
           displayedPrice={displayedPrice}
+          refPrice={getCoinRefPrice(m, selectedCoin.id, selectedCoin.basePrice)}
           cash={m.player.cash}
           entryMode={entryMode}
           setEntryMode={setEntryMode}
@@ -3016,82 +3064,127 @@ export function App() {
         />
       )}
 
-      {/* Server-Authoritative Bankruptcy Rescue Modal (opt-in, 20만콩 / 5초 쿨타임) */}
-      {isServerBankrupt && rescueOpen && (
-        <div className="modal-backdrop" onClick={closeRescueModal}>
-          <div className="rescue-card" onClick={e => e.stopPropagation()}>
-            <div className="rescue-card-head">
-              <h2>파산 구제 센터</h2>
-              <button type="button" className="order-close-btn" onClick={closeRescueModal}>
-                닫기
-              </button>
-            </div>
-            <p>
-              보유 {CURRENCY_UNIT}이 1만{CURRENCY_UNIT} 미만이고 열린 포지션이 없습니다.<br />
-              서버 검증 후 <strong>20만{CURRENCY_UNIT}</strong>이 지급됩니다.
-              <br />
-              <span className="color-gold small-tag">(5초 쿨타임 적용)</span>
-            </p>
-            <div className="rescue-timer">
-              <div
-                style={{
-                  width: `${Math.max(0, Math.min(100, ((RESCUE_DURATION_SEC - serverRescueCooldownLeft) / RESCUE_DURATION_SEC) * 100))}%`
-                }}
-              />
-            </div>
-            <div className="rescue-actions">
-              <button
-                type="button"
-                className="rescue-tap-btn tabular"
-                disabled={rescuePending || connState !== 'live' || serverRescueCooldownLeft > 0}
-                onClick={handleServerRescue}
-              >
-                {rescuePending
-                  ? '지급 처리 중...'
-                  : connState !== 'live'
-                    ? '연결 복구 중...'
-                    : serverRescueCooldownLeft > 0
-                      ? '쿨타임 대기 중'
-                      : `20만${CURRENCY_UNIT} 복구 받기`}
-                <small>
-                  {serverRescueCooldownLeft > 0
-                    ? `${serverRescueCooldownLeft.toFixed(1)}초 후 가능`
-                    : '5초 쿨타임 · 즉시 지급'}
-                </small>
-              </button>
-              <button
-                type="button"
-                className="rescue-ad-btn"
-                onClick={() => showToast('광고 보고 2배 복구 기능은 준비 중입니다!')}
-              >
-                광고 보고 2배 복구
-                <small>(준비중)</small>
-              </button>
-            </div>
-            <div className="tabular rescue-left">
-              {serverRescueCooldownLeft > 0
-                ? `재요청 가능까지 ${serverRescueCooldownLeft.toFixed(1)}초`
-                : '지금 바로 복구를 요청할 수 있습니다'}
+      {/* Server-Authoritative Emergency Bean Rescue Modal */}
+      {isServerBankrupt && rescueOpen && (() => {
+        const freeRemaining = emergencyRescue?.freeRemaining ?? 3
+        const freeLimit = emergencyRescue?.freeLimit ?? 3
+        const cooldownTotal = emergencyRescue?.cooldownSec ?? 600
+        const hasFree = freeRemaining > 0
+        const inCooldown = !hasFree && serverRescueCooldownLeft > 0
+        const pctWidth = hasFree
+          ? 100
+          : Math.max(0, Math.min(100, ((cooldownTotal - serverRescueCooldownLeft) / cooldownTotal) * 100))
+        const goShortcut = (targetTab: 'ranking' | 'more') => {
+          closeRescueModal()
+          closeAllSheets()
+          setSelectedCoinId(null)
+          selectedCoinRef.current = null
+          setTab(targetTab)
+          if (targetTab === 'ranking') league.select(1)
+        }
+        return (
+          <div className="modal-backdrop" onClick={closeRescueModal}>
+            <div className="rescue-card" onClick={e => e.stopPropagation()}>
+              <div className="rescue-card-head">
+                <h2>긴급 콩 수혈</h2>
+                <button type="button" className="order-close-btn" onClick={closeRescueModal}>
+                  닫기
+                </button>
+              </div>
+              <div className={`rescue-quota-pill tabular${hasFree ? '' : ' empty'}`}>
+                오늘 남은 무료 수혈 {freeRemaining}/{freeLimit}회
+              </div>
+              <p>
+                {hasFree ? (
+                  <>
+                    보유 {CURRENCY_UNIT}이 1만{CURRENCY_UNIT} 미만이고 열린 포지션이 없어요.<br />
+                    하루 3회 무료로 <strong>50만{CURRENCY_UNIT}</strong>을 즉시 수혈할 수 있어요.<br />
+                    <span className="color-gold small-tag">(한국 시간 자정 횟수 초기화)</span>
+                  </>
+                ) : (
+                  <>
+                    오늘 무료 수혈 {freeLimit}회를 모두 사용했어요.<br />
+                    10분 쿨타임마다 기본 <strong>20만{CURRENCY_UNIT}</strong>을 받을 수 있어요.
+                  </>
+                )}
+              </p>
+              <div className="rescue-timer">
+                <div style={{ width: `${pctWidth}%` }} />
+              </div>
+              <div className="rescue-actions">
+                <button
+                  type="button"
+                  className="rescue-tap-btn tabular"
+                  disabled={rescuePending || connState !== 'live' || inCooldown}
+                  onClick={handleServerRescue}
+                >
+                  {rescuePending
+                    ? '수혈 처리 중...'
+                    : connState !== 'live'
+                      ? '연결 복구 중...'
+                      : inCooldown
+                        ? `쿨타임 대기 중 (${formatCooldownMMSS(serverRescueCooldownLeft)})`
+                        : hasFree
+                          ? '무료 긴급 수혈 (+50만콩)'
+                          : '기본 콩 수혈 (+20만콩)'}
+                  <small>
+                    {inCooldown
+                      ? `${formatCooldownMMSS(serverRescueCooldownLeft)} 후 재수혈 가능`
+                      : hasFree
+                        ? '즉시 지급 · 쿨타임 없음'
+                        : '10분 쿨타임 · 즉시 지급'}
+                  </small>
+                </button>
+              </div>
+              <div className="rescue-shortcuts-label">다른 방법으로 콩 모으기</div>
+              <div className="rescue-shortcuts">
+                <button
+                  type="button"
+                  className="rescue-shortcut-btn"
+                  onClick={() => {
+                    closeRescueModal()
+                    setMissionSheetOpen(true)
+                  }}
+                >
+                  <span>일일 미션</span>
+                  <small>보상 수령</small>
+                </button>
+                <button
+                  type="button"
+                  className="rescue-shortcut-btn"
+                  onClick={() => goShortcut('ranking')}
+                >
+                  <span>대회 참가</span>
+                  <small>+30만~300만</small>
+                </button>
+                <button
+                  type="button"
+                  className="rescue-shortcut-btn"
+                  onClick={() => goShortcut('more')}
+                >
+                  <span>친구 초대</span>
+                  <small>+100만콩</small>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )
+      })()}
 
-      {/* Offline Fallback 5-Second Bankruptcy Rescue Modal (opt-in) */}
+      {/* Offline Fallback Emergency Bean Rescue Modal (opt-in) */}
       {!isServerMode && isOfflineBankrupt && rescueOpen && (
         <div className="modal-backdrop" onClick={closeRescueModal}>
           <div className="rescue-card" onClick={e => e.stopPropagation()}>
             <div className="rescue-card-head">
-              <h2>파산 구제 센터</h2>
+              <h2>긴급 콩 수혈</h2>
               <button type="button" className="order-close-btn" onClick={closeRescueModal}>
                 닫기
               </button>
             </div>
             <p>
               보유 {CURRENCY_UNIT}이 모두 소진되었습니다.<br />
-              <strong>5초 안에 단기 알바 15회</strong>를 완료해 복구 시드를 확보하세요!
-              <br />
-              <span className="color-gold small-tag">(25회 이상 달성 시 100만{CURRENCY_UNIT} 보너스!)</span>
+              <strong>5초 안에 15회 탭</strong>해 긴급 수혈 시드를 확보하세요!<br />
+              <span className="color-gold small-tag">(25회 이상 달성 시 100만{CURRENCY_UNIT} 지급)</span>
             </p>
             <div className="rescue-timer">
               <div style={{ width: `${Math.max(0, Math.min(100, (rescueLeft / RESCUE_DURATION_SEC) * 100))}%` }} />
@@ -3108,16 +3201,18 @@ export function App() {
                   }
                 }}
               >
-                단기 알바 복구!
+                긴급 콩 수혈 탭!
                 <small>({rescueTaps} / {RESCUE_TARGET_TAPS})</small>
               </button>
               <button
                 type="button"
-                className="rescue-ad-btn"
-                onClick={() => showToast('광고 보고 2배 복구 기능은 준비 중입니다!')}
+                className="secondary-btn"
+                onClick={() => {
+                  closeRescueModal()
+                  setMissionSheetOpen(true)
+                }}
               >
-                광고 보고 2배 복구
-                <small>(준비중)</small>
+                일일 미션 보러가기
               </button>
             </div>
             <div className="tabular rescue-left">

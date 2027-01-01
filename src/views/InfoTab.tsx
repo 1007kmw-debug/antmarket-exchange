@@ -9,12 +9,16 @@ type Props = {
   selectedRoom: RoomState
   selectedCoin: CoinDef
   isSelectedDelisted: boolean
+  refPrice?: number
+  hasDailyOpen?: boolean
 }
 
 export function InfoTab({
   selectedRoom,
   selectedCoin,
-  isSelectedDelisted
+  isSelectedDelisted,
+  refPrice,
+  hasDailyOpen = false
 }: Props) {
   return (
     <div className="tab-scroll-panel">
@@ -65,8 +69,8 @@ export function InfoTab({
               <h3>핵심 지표</h3>
               <div className="stat-grid tabular">
                 <div className="stat-cell">
-                  <span>기준가</span>
-                  <strong>{formatPriceBean(base)}</strong>
+                  <span>{hasDailyOpen ? '오전 9시 시가' : '기준가'}</span>
+                  <strong>{formatPriceBean(refPrice ?? base)}</strong>
                 </div>
                 <div className="stat-cell">
                   <span>참여자</span>

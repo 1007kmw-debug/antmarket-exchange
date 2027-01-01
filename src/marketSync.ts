@@ -17,6 +17,7 @@ import {
 } from './engine.ts'
 import { crossesLiquidation, isLeverage, type Leverage } from './leverage.ts'
 import { formatBean, formatPriceBean } from './currency.ts'
+import { setMarketDailyOpen } from './dailyOpen.ts'
 import type {
   ChatMessageDto,
   MarketSnapshotPayload,
@@ -347,6 +348,7 @@ function applyCoinSummary(
     const created = createEmptyRoomFromDto(dto, market.nowSec, serverTimeMs)
     market.rooms[dto.id] = created
     market.seasons[dto.id] = dto.roundNum
+    setMarketDailyOpen(market, dto.id, dto.dailyOpen)
     return created
   }
 
@@ -355,6 +357,7 @@ function applyCoinSummary(
     const fresh = createEmptyRoomFromDto(dto, market.nowSec, serverTimeMs)
     market.rooms[dto.id] = fresh
     market.seasons[dto.id] = dto.roundNum
+    setMarketDailyOpen(market, dto.id, dto.dailyOpen)
     return fresh
   }
 
@@ -391,6 +394,7 @@ function applyCoinSummary(
     existing.mult = nextMult
     existing.peakMult = Math.max(existing.peakMult, nextMult, ...(dto.sparkline.length > 0 ? dto.sparkline : [nextMult]))
   }
+  setMarketDailyOpen(market, dto.id, dto.dailyOpen)
   market.seasons[dto.id] = dto.roundNum
   return existing
 }

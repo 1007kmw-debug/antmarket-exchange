@@ -10,6 +10,7 @@ import {
   type TradeSide
 } from '../engine'
 import { CURRENCY_UNIT, formatBean, formatPriceBean, formatSignedPercent } from '../currency'
+import { calcRefChangePct } from '../dailyOpen'
 import { ChevronDownIcon } from '../Icons'
 import {
   applyFormattedInputChange,
@@ -65,6 +66,7 @@ type Props = {
   selectedCoin: CoinDef
   selectedRoom: RoomState
   displayedPrice?: number
+  refPrice?: number
   cash: number
   entryMode: 'amount' | 'qty'
   setEntryMode: (mode: 'amount' | 'qty') => void
@@ -81,6 +83,7 @@ export function EntrySheet({
   selectedCoin,
   selectedRoom,
   displayedPrice,
+  refPrice,
   cash,
   entryMode,
   setEntryMode,
@@ -94,7 +97,7 @@ export function EntrySheet({
 }: Props) {
   const entryPrice = displayedPrice ?? selectedCoin.basePrice * selectedRoom.mult
   const isBlocked = pending || !!disabledReason
-  const livePct = ((entryPrice - selectedCoin.basePrice) / selectedCoin.basePrice) * 100
+  const livePct = calcRefChangePct(entryPrice, refPrice ?? selectedCoin.basePrice)
   const [levDropdownOpen, setLevDropdownOpen] = useState(false)
   const [entryInput, setEntryInput] = useState(() => {
     if (cash < 10_000) return ''

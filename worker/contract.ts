@@ -74,6 +74,22 @@ export type PortfolioUpdatePayload = PortfolioSnapshotPayload & {
   reason: TradeReceiptDto['type'] | 'tpsl' | 'mission_reward'
   receipt?: TradeReceiptDto
 }
+export type EmergencyRescueStatus = {
+  dayKey: string
+  freeUsed: number
+  freeLimit: number
+  freeRemaining: number
+  freeRewardBeans: number
+  fallbackRewardBeans: number
+  cooldownSec: number
+  cooldownRemainingMs: number
+  nextRewardBeans: number
+  nextAvailableAt: number | null
+  eligible: boolean
+}
+export type EmergencyRescueResponse = PortfolioUpdatePayload & {
+  rescue: EmergencyRescueStatus
+}
 export type DailyMissionDto = {
   id: MissionId
   progress: number
@@ -185,6 +201,7 @@ export type PublicCoinSummaryDto = {
   riskLabel: string
   theme: PublicTheme
   basePrice: number
+  dailyOpen?: number
   price: number
   changePct: number
   sparkline: number[]

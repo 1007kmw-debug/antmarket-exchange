@@ -171,7 +171,7 @@ export function PortfolioTab({
             const row = receiptToHistoryRow(receipt, id => COIN_BY_ID[id]?.name ?? id)
             return <TradeRow key={row.id} name={row.kind === 'rescue' ? '기본 계좌' : row.coinName}
               side={row.side} leverage={row.leverage}
-              event={row.kind === 'rescue' ? '파산 구제' : receipt.type === 'liquidation' ? '강제 청산' : undefined}
+              event={row.kind === 'rescue' ? '긴급 수혈' : receipt.type === 'liquidation' ? '강제 청산' : undefined}
               detail={<>{receipt.type === 'liquidation' ? '청산가' : row.statusLabel}{row.price != null && <b>{formatPriceBean(row.price)}</b>}</>}
               amount={row.kind === 'entry' ? row.marginBeans : row.pnl ?? 0} entry={row.kind === 'entry'}/>
           }}</Records> : <Records items={m.player.tradeLog} initial={5} step={5}>{log => {
@@ -199,7 +199,7 @@ function TradeRow({ name, side, leverage, event, detail, amount, entry }: {
   name: string
   side: 'long' | 'short' | null
   leverage: number | null
-  event?: '파산 구제' | '강제 청산'
+  event?: '긴급 수혈' | '강제 청산'
   detail: React.ReactNode
   amount: number
   entry?: boolean
@@ -208,7 +208,7 @@ function TradeRow({ name, side, leverage, event, detail, amount, entry }: {
     <div className="log-heading">
       <strong>{name}</strong>
       {side && leverage && <span className={'hold-dot ' + side}>{side === 'long' ? '롱' : '숏'} {leverage}배</span>}
-      {event && <span className={event === '파산 구제' ? 'hold-dot rescue' : 'hold-dot forced'}>{event}</span>}
+      {event && <span className={event === '긴급 수혈' ? 'hold-dot rescue' : 'hold-dot forced'}>{event}</span>}
     </div>
     <div className="log-sub">{detail}</div>
     <strong className={entry ? '' : pnlTone(amount)}>{entry ? formatBean(amount) : formatSignedBean(amount)}</strong>
