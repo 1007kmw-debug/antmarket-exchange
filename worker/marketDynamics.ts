@@ -4,7 +4,8 @@ import type { PublicAlert, PublicSide, TradeReceiptDto } from './contract.ts'
 
 export const defaults = {
   combinedCrowding: true, whaleImpact: true, supportResistance: true,
-  volumeBreakout: true, meanReversion: true, alerts: true, calibratedBands: true
+  volumeBreakout: true, meanReversion: true, alerts: true, calibratedBands: true,
+  regime: true, breakoutRetest: true, volMult: true
 }
 export type Flow = { user: string; receipt: TradeReceiptDto; quantity: number; feedId: string }
 export type AlertItem = FeedItem & { alert: PublicAlert }
@@ -45,11 +46,16 @@ export function levels(candles: Candle[]) {
   return { time: last.time, ema, sigma, pivots, relativeVolume, open: last.open, close: last.close, top, bottom }
 }
 
-export function technicalDrift(price: number, indicators: NonNullable<ReturnType<typeof levels>>,
-  flags = defaults, calibrated = flags.calibratedBands) {
+type Signal = NonNullable<ReturnType<typeof levels>>
+function crossing({ close, open, top, bottom }: Signal) {
+  return close > top && open <= top ? 1 : close < bottom && open >= bottom ? -1 : 0
+}
+
+export function technicalDrift(price: number, indicators: Signal,
+  flags = defaults, calibrated = flags.calibratedBands, cap = 0.0025) {
   const { ema, sigma, pivots, relativeVolume, open, close, top, bottom } = indicators
   const heavy = flags.volumeBreakout && relativeVolume >= 1.5
-  const direction = close > top && open <= top ? 1 : close < bottom && open >= bottom ? -1 : 0
+  const direction = crossing(indicators)
   const breakout = calibrated && heavy && direction !== 0
   let drift = 0
   if (flags.supportResistance) {
@@ -80,7 +86,92 @@ export function technicalDrift(price: number, indicators: NonNullable<ReturnType
     const pull = Math.min(0.0018, excess * (calibrated ? 0.0009 : 0.00045))
     drift -= Math.sign(z) * pull * (breakout && direction * z > 0 ? 0.25 : 1)
   }
-  return clamp(drift, 0.0025)
+  return clamp(drift, cap)
+}
+
+type Regime = 'range' | 'uptrend' | 'downtrend'
+const driftCaps = { low: 0.0035, mid: 0.0039, high: 0.0042 }
+type Retest = {
+  level: number; direction: 1 | -1; sigma: number; expires: number
+  advanced: boolean; bouncedAt?: number
+}
+type Pattern = {
+  bar: number; regime: Regime; until: number; ignition: number
+  quiet: boolean; retest?: Retest
+}
+
+// The phase clock uses completed bars only. Stagger transitions across symbols.
+function transition(p: Pattern, signal: Signal, room: RoomState, now: number) {
+  const coin = COIN_BY_ID[room.coinId]
+  const high = coin.risk === 'high'
+  let hash = 0
+  for (const ch of coin.id) hash = Math.imul(hash, 31) + ch.charCodeAt(0)
+  const { close, ema, sigma, top, bottom } = signal
+  const momentum = clamp(Math.log(close / Math.sqrt(top * bottom)) / (2 * sigma), 1)
+  const z = Math.log(close / ema) / sigma
+  const fatigue = Math.sign(z) * Math.max(0, Math.abs(z) - 1.9)
+  const bias = Math.sin(hash + signal.time * 0.17)
+  const score = momentum - 0.65 * fatigue + 0.65 * bias - 0.45 * Math.log(close / coin.basePrice)
+  const next = score > 0 ? 'uptrend' : 'downtrend'
+  p.regime = p.regime === next || (p.regime !== 'range' && Math.abs(score) < 0.5) ? 'range' : next
+  const duration = high ? 36 + 28 * Math.abs(bias) : 70 + 40 * Math.abs(bias)
+  p.until = now + 2 * Math.floor(duration / 2)
+  if (p.regime !== 'range') p.ignition = now
+}
+
+function updatePattern(p: Pattern, room: RoomState, signal: Signal, flags: typeof defaults, now: number) {
+  p.bar = signal.time
+  const { top, bottom, sigma, close, relativeVolume } = signal
+  if (flags.regime && now >= p.until) transition(p, signal, room, now)
+  const direction = flags.volumeBreakout && relativeVolume >= 1.5 ? crossing(signal) : 0
+  if (flags.volMult) {
+    if (direction) p.ignition = now
+    let sum = 0
+    for (let i = 2; i <= 5; i++) {
+      const b = room.candles.at(-i)!
+      sum += Math.log(b.close / b.open) ** 2
+    }
+    p.quiet = Math.sqrt(sum / 4) < 0.65 * sigma
+  }
+  if (!flags.breakoutRetest || COIN_BY_ID[room.coinId].risk === 'high') return
+  if (direction) {
+    p.retest = { direction, level: direction > 0 ? top : bottom, sigma, expires: now + 48, advanced: false }
+  }
+  const r = p.retest
+  if (!r || r.bouncedAt !== undefined) return
+  const gap = r.direction * Math.log(close / r.level) / r.sigma
+  if (gap >= 0.8) r.advanced = true
+  else if (r.advanced && Math.abs(gap) <= 0.45) r.bouncedAt = now
+}
+
+function patternInput(p: Pattern, room: RoomState, signal: Signal, flags: typeof defaults,
+  price: number, input: MarketStepInput, now: number) {
+  if (p.bar !== signal.time) updatePattern(p, room, signal, flags, now)
+  const coin = COIN_BY_ID[room.coinId]
+  let drift = 0
+  if (flags.regime) {
+    if (p.regime === 'range') {
+      drift = clamp(Math.log(Math.sqrt(signal.top * signal.bottom) / price) * 0.035, 0.0007)
+    } else {
+      const sign = p.regime === 'uptrend' ? 1 : -1
+      drift = sign * coin.volatility * 0.36
+    }
+  }
+  const r = p.retest
+  if (r) {
+    if (now >= r.expires || r.direction * Math.log(price / r.level) < -1.2 * r.sigma) {
+      p.retest = undefined
+    } else if (r.bouncedAt !== undefined) {
+      drift += r.direction * 0.004 * Math.max(0, 1 - (now - r.bouncedAt) / 8)
+    }
+  }
+  if (flags.volMult) {
+    const age = now - p.ignition
+    const quiet = (flags.regime && p.regime === 'range') || p.quiet
+    const mult = age < 10 ? 1.39 : age < 16 ? 1 + 0.39 * (16 - age) / 6 : quiet ? 0.72 : 1
+    input.volMult = Math.max(0.65, Math.min(1.45, mult))
+  }
+  return drift
 }
 
 function state(season: number) {
@@ -176,12 +267,15 @@ export class MarketDynamics {
   readonly flags: typeof defaults
   snapshot: DynamicsSnapshot = { rooms: new Map(), cursor: null }
   private seen = new Set<string>()
+  // Ephemeral by design. A season replacement drops its key without changing the checkpoint schema.
+  private patterns = new WeakMap<State, Pattern>()
 
   constructor(flags: Partial<typeof defaults> = {}) {
     this.flags = { ...defaults, ...flags }
   }
 
   restore(saved?: DynamicsSnapshot) {
+    this.patterns = new WeakMap()
     this.snapshot = saved ?? { rooms: new Map(), cursor: null }
     this.seen.clear()
   }
@@ -225,7 +319,10 @@ export class MarketDynamics {
   }
 
   drain(room: RoomState) {
-    return this.room(room).pending.splice(0)
+    const s = this.room(room)
+    // The hub drains after a halt, when stepMarket no longer invokes step.
+    if (room.status === 'delisted') this.patterns.delete(s)
+    return s.pending.splice(0)
   }
 
   get pending() {
@@ -238,21 +335,40 @@ export class MarketDynamics {
   step(room: RoomState, time: number, shortRatio?: number): MarketStepInput {
     const s = this.room(room)
     const input: MarketStepInput = {}
+    if (room.status === 'delisted') this.patterns.delete(s)
     if (this.flags.combinedCrowding) input.combinedShortRatio = shortRatio
     if (time >= s.cleanupAt) {
       s.cleanupAt = time + 2
       for (const [id, bucket] of s.users) if (time - bucket.at >= 20) s.users.delete(id)
       for (const [id, at] of s.cooldowns) if (time - at >= 20) s.cooldowns.delete(id)
     }
-    if (this.flags.supportResistance || this.flags.meanReversion) {
+    const coin = COIN_BY_ID[room.coinId]
+    const eligible = room.status === 'active' && !coin.delistable && coin.lifetimeSec[1] >= 60
+    const directional = eligible && (this.flags.regime || (this.flags.breakoutRetest && coin.risk !== 'high'))
+    const extended = directional || (eligible && this.flags.volMult)
+    if (this.flags.supportResistance || this.flags.meanReversion || extended) {
       if (room.candles.at(-2)?.time !== s.indicators?.time || (s.indicators && s.indicators.top === undefined)) {
         s.indicators = levels(room.candles)
       }
       if (s.indicators) {
-        const coin = COIN_BY_ID[room.coinId]
         // Higher-risk tiers did not reproduce both gains on independent seeds.
         const calibrated = this.flags.calibratedBands && coin.risk !== 'high' && coin.lifetimeSec[1] >= 60
-        input.extraDrift = technicalDrift(coin.basePrice * room.mult, s.indicators, this.flags, calibrated)
+        const price = coin.basePrice * room.mult
+        let extra = 0
+        if (extended) {
+          let p = this.patterns.get(s)
+          if (!p) {
+            p = { bar: -Infinity, regime: 'range', until: 0, ignition: -Infinity, quiet: false }
+            this.patterns.set(s, p)
+          }
+          extra = patternInput(p, room, s.indicators, this.flags, price, input, time)
+        }
+        if (directional) {
+          const base = technicalDrift(price, s.indicators, this.flags, calibrated, Infinity)
+          input.extraDrift = clamp(base + extra, driftCaps[coin.risk])
+        } else if (this.flags.supportResistance || this.flags.meanReversion) {
+          input.extraDrift = technicalDrift(price, s.indicators, this.flags, calibrated)
+        }
       }
     }
     if (this.flags.whaleImpact) {

@@ -157,6 +157,114 @@ test('calibration is restricted to low and medium risk; stale checkpoint indicat
   }
 })
 
+const legacy = { regime: false, breakoutRetest: false, volMult: false }
+const isolated = { ...legacy, supportResistance: false, meanReversion: false }
+function flatRoom(id = 'mon') {
+  const room = makeMarket().rooms[id]
+  const p = COIN_BY_ID[id].basePrice
+  room.candles = Array.from({ length: 25 }, (_, i) => ({
+    time: i * 2, open: p, close: p, high: p * 1.01, low: p * 0.99, volume: 10
+  }))
+  return room
+}
+
+function closeBar(room, mult, volume = 10) {
+  const bar = room.candles.at(-1)
+  room.mult = mult
+  const price = mult * COIN_BY_ID[room.coinId].basePrice
+  Object.assign(bar, { close: price, high: Math.max(bar.high, price), low: Math.min(bar.low, price), volume })
+  room.candles.push({ time: bar.time + 2, open: price, close: price, high: price, low: price, volume: 0 })
+}
+
+test('disabled layers retain the existing drift, and ultra assets bypass all three', () => {
+  for (const id of ['mon', 'mint', 'tang', 'latebus']) {
+    const r = flatRoom(id)
+    closeBar(r, 1.03, 20)
+    const old = new MarketDynamics(legacy).step(r, 50)
+    assert.equal(old.extraDrift, technicalDrift(r.mult * COIN_BY_ID[id].basePrice,
+      levels(r.candles), defaults, COIN_BY_ID[id].risk !== 'high'))
+    assert.equal(old.volMult, undefined)
+    assert.equal(new MarketDynamics({ ...legacy, volMult: true }).step(r, 50).extraDrift, old.extraDrift)
+    if (id === 'latebus') assert.deepEqual(new MarketDynamics().step(r, 50), old)
+  }
+})
+
+test('regime holds its direction, then changes on a completed bar within the tier window', () => {
+  for (const id of ['mon', 'mint', 'tang']) {
+    const r = flatRoom(id)
+    const d = new MarketDynamics({ ...isolated, regime: true })
+    const first = d.step(r, 48)
+    assert.ok(first.extraDrift)
+    assert.equal(first.volMult, undefined)
+    assert.equal(new MarketDynamics(isolated).step(r, 48).extraDrift, undefined)
+    const high = id === 'tang'
+    let changed = false
+    for (let t = 2; t <= (high ? 64 : 110); t += 2) {
+      closeBar(r, 1)
+      if (d.step(r, 48 + t).extraDrift !== first.extraDrift) {
+        assert.ok(t >= (high ? 36 : 70))
+        changed = true
+        break
+      }
+    }
+    assert.ok(changed)
+  }
+})
+
+test('retest requires volume and follow-through, bounces once on either side and decays', () => {
+  for (const sign of [-1, 1]) {
+    for (const [volume, move, expected] of [[15, .014, true], [14, .014, false], [15, .011, false]]) {
+      const r = flatRoom()
+      const d = new MarketDynamics({ ...isolated, breakoutRetest: true })
+      closeBar(r, 1 + sign * move, volume)
+      assert.equal(d.step(r, 50).extraDrift, 0)
+      closeBar(r, 1 + sign * .01)
+      const hit = sign * d.step(r, 52).extraDrift
+      assert.equal(hit > 0, expected)
+      if (expected) {
+        assert.equal(hit, .0035)
+        assert.ok(sign * d.step(r, 56).extraDrift < hit)
+        closeBar(r, 1 + sign * .01)
+        assert.equal(d.step(r, 62).extraDrift, 0)
+      }
+    }
+  }
+})
+
+test('fakeout, expiry, season changes and halts discard breakout memory', () => {
+  for (const action of ['fakeout', 'expiry', 'season', 'halt', 'reset']) {
+    const r = flatRoom()
+    const d = new MarketDynamics({ ...isolated, breakoutRetest: true })
+    closeBar(r, 1.015, 20)
+    d.step(r, 50)
+    if (action === 'fakeout') { r.mult = 1.005; d.step(r, 50.1) }
+    if (action === 'season') r.roundNum++
+    if (action === 'halt') { r.status = 'delisted'; d.drain(r); r.status = 'active' }
+    if (action === 'reset') d.reset(r.coinId)
+    closeBar(r, 1.01)
+    assert.equal(d.step(r, action === 'expiry' ? 98 : 52).extraDrift, 0)
+  }
+})
+
+test('volatility contracts on quiet closes, expands on heavy breaks and fades within bounds', () => {
+  const r = flatRoom()
+  const d = new MarketDynamics({ ...isolated, volMult: true })
+  const quiet = d.step(r, 48).volMult
+  assert.ok(quiet >= .70 && quiet <= .85)
+  r.candles.at(-1).volume = 1e8
+  assert.equal(d.step(r, 49).volMult, quiet)
+  closeBar(r, 1.015, 15)
+  let previous = 1.45
+  for (let t = 0; t <= 16; t++) {
+    const { volMult, extraDrift } = d.step(r, 50 + t)
+    assert.equal(extraDrift, undefined)
+    assert.ok(volMult >= .65 && volMult <= 1.45 && volMult <= previous)
+    if (t <= 9) assert.ok(volMult >= 1.2 && volMult <= 1.4)
+    previous = volMult
+  }
+  assert.equal(previous, 1)
+})
+
 test('combined crowding changes first wave only, shock is recorded in OHLC without sell pressure', () => {
   for (const ratio of [0,1]) {
     const market = makeMarket(), room = market.rooms.mon
