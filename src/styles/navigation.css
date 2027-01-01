@@ -456,18 +456,6 @@
   color: var(--text);
 }
 
-.rescue-banner {
-  flex: none;
-  align-self: stretch;
-  min-height: 36px;
-  padding: 7px 14px;
-  background: var(--brand-gold-soft);
-  border-bottom: 1px solid var(--brand-gold-border);
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 800;
-}
-
 .liq-detail-grid {
   display: flex;
   flex-direction: column;

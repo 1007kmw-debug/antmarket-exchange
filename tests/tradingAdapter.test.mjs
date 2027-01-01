@@ -203,8 +203,11 @@ test('receiptToHistoryRow and formatPortfolioFeedback map all receipt reasons sa
     }
     const row = receiptToHistoryRow(receipt, coinNameOf)
     assert.equal(row.id, `r-${type}`)
-    if (type === 'rescue') assert.equal(row.kind, 'rescue')
-    else if (type === 'open' || type === 'add') assert.equal(row.kind, 'entry')
+    if (type === 'rescue') {
+      assert.equal(row.kind, 'rescue')
+      assert.equal(row.coinName, '무료 콩 충전')
+      assert.equal(row.statusLabel, '무료 충전 지급')
+    } else if (type === 'open' || type === 'add') assert.equal(row.kind, 'entry')
     else assert.equal(row.kind, 'exit')
 
     const fb = formatPortfolioFeedback({ reason: type, wallet: makeWallet(), positions: [], receipt }, coinNameOf)
@@ -234,5 +237,7 @@ test('receiptToHistoryRow and formatPortfolioFeedback map all receipt reasons sa
     },
     coinNameOf
   )
+  assert.match(rescueFb.toast, /무료 콩 충전/)
   assert.match(rescueFb.toast, /200,000콩/)
+  assert.doesNotMatch(rescueFb.toast, /긴급|수혈|파산|구제|원/)
 })

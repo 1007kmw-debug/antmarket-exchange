@@ -87,12 +87,12 @@ export async function executeEmergencyRescue(params: {
   }
 
   if (snapshot.positions.length > 0 || snapshot.wallet.cashBeans >= EMERGENCY_ELIGIBLE_MAX_CASH) {
-    throw new OrderError('보유 콩이 1만콩 미만이고 열린 포지션이 없어야 수혈할 수 있어요.')
+    throw new OrderError('보유 콩이 1만콩 미만이고 열린 포지션이 없어야 무료 콩을 받을 수 있어요.')
   }
 
   const status = computeEmergencyRescueStatus(store[user], snapshot.wallet, 0, nowMs)
   if (status.freeRemaining === 0 && status.cooldownRemainingMs > 0) {
-    throw new OrderError('무료 수혈 3회를 모두 사용했어요. 쿨타임 후 다시 시도해 주세요.')
+    throw new OrderError('오늘 무료 충전 3회를 모두 사용했어요. 10분 후 다시 시도해 주세요.')
   }
 
   const reward = status.nextRewardBeans

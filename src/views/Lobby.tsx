@@ -9,7 +9,7 @@ type Missions = {
   openMissions: () => void
 }
 
-export function HomeTab({ guide, state, openMissions, equity, count, holdings, openAssets, trade, claim, busy, error }: Missions & {
+export function HomeTab({ guide, state, openMissions, equity, count, holdings, openAssets, trade, claim, busy, error, canRescue, onOpenRescue }: Missions & {
   guide: () => void
   equity: number
   count: number
@@ -19,6 +19,8 @@ export function HomeTab({ guide, state, openMissions, equity, count, holdings, o
   claim: (id: MissionId) => void
   busy: MissionId | null
   error: string | null
+  canRescue?: boolean
+  onOpenRescue?: () => void
 }) {
   return <>
     <section className="section-card vault">
@@ -28,9 +30,20 @@ export function HomeTab({ guide, state, openMissions, equity, count, holdings, o
       </div>
       <strong className="balance">{formatBean(equity)}</strong>
       {holdings ? <Metric label="보유 포지션">{holdings}개</Metric> : <p>지금은 쉬고 있는 콩이에요</p>}
-      <button className="amber pair" onClick={() => trade()}>
-        <span>상장 종목 <b>{count}개</b> 둘러보기</span><span>→</span>
-      </button>
+      {canRescue && onOpenRescue ? (
+        <div className="vault-actions vault-rescue-actions">
+          <button type="button" className="amber vault-rescue-pill" onClick={onOpenRescue}>
+            무료 콩 받기
+          </button>
+          <button type="button" onClick={() => trade()}>
+            상장 종목 {count}개 ›
+          </button>
+        </div>
+      ) : (
+        <button className="amber pair" onClick={() => trade()}>
+          <span>상장 종목 <b>{count}개</b> 둘러보기</span><span>→</span>
+        </button>
+      )}
     </section>
     <section data-tour-id="quests" className="section-card">
       <button data-tour-demo className="pair" onClick={openMissions}>

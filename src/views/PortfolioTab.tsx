@@ -29,6 +29,8 @@ type Props = {
   serverRecentTrades?: TradeReceiptDto[]
   openRoom: (coinId: string) => void
   openAccount: () => void
+  canRescue?: boolean
+  onOpenRescue?: () => void
   links: Omit<ComponentProps<typeof AccountLinks>, 'account' | 'hidden'>
 }
 
@@ -41,6 +43,8 @@ export function PortfolioTab({
   serverRecentTrades = [],
   openRoom,
   openAccount,
+  canRescue = false,
+  onOpenRescue,
   links
 }: Props) {
   const [hidden, hide] = useState(false)
@@ -89,7 +93,13 @@ export function PortfolioTab({
         <p>실제 돈이 아닌 가상 모의 자산이에요</p>
         <div className="vault-actions">
           <button onClick={openAccount}>초기화/미션</button>
-          <button className="amber" onClick={() => trade()}>거래하기</button>
+          {canRescue && onOpenRescue ? (
+            <button type="button" className="amber vault-rescue-pill" onClick={onOpenRescue}>
+              무료 콩 받기
+            </button>
+          ) : (
+            <button className="amber" onClick={() => trade()}>거래하기</button>
+          )}
         </div>
       </section>
       <section className="section-card metrics">
@@ -171,7 +181,7 @@ export function PortfolioTab({
             const row = receiptToHistoryRow(receipt, id => COIN_BY_ID[id]?.name ?? id)
             return <TradeRow key={row.id} name={row.kind === 'rescue' ? '기본 계좌' : row.coinName}
               side={row.side} leverage={row.leverage}
-              event={row.kind === 'rescue' ? '긴급 수혈' : receipt.type === 'liquidation' ? '강제 청산' : undefined}
+              event={row.kind === 'rescue' ? '무료 콩 충전' : receipt.type === 'liquidation' ? '강제 청산' : undefined}
               detail={<>{receipt.type === 'liquidation' ? '청산가' : row.statusLabel}{row.price != null && <b>{formatPriceBean(row.price)}</b>}</>}
               amount={row.kind === 'entry' ? row.marginBeans : row.pnl ?? 0} entry={row.kind === 'entry'}/>
           }}</Records> : <Records items={m.player.tradeLog} initial={5} step={5}>{log => {
@@ -199,7 +209,7 @@ function TradeRow({ name, side, leverage, event, detail, amount, entry }: {
   name: string
   side: 'long' | 'short' | null
   leverage: number | null
-  event?: '긴급 수혈' | '강제 청산'
+  event?: '무료 콩 충전' | '강제 청산'
   detail: React.ReactNode
   amount: number
   entry?: boolean
@@ -208,7 +218,7 @@ function TradeRow({ name, side, leverage, event, detail, amount, entry }: {
     <div className="log-heading">
       <strong>{name}</strong>
       {side && leverage && <span className={'hold-dot ' + side}>{side === 'long' ? '롱' : '숏'} {leverage}배</span>}
-      {event && <span className={event === '긴급 수혈' ? 'hold-dot rescue' : 'hold-dot forced'}>{event}</span>}
+      {event && <span className={event === '무료 콩 충전' ? 'hold-dot rescue' : 'hold-dot forced'}>{event}</span>}
     </div>
     <div className="log-sub">{detail}</div>
     <strong className={entry ? '' : pnlTone(amount)}>{entry ? formatBean(amount) : formatSignedBean(amount)}</strong>

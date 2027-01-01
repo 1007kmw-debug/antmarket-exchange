@@ -43,11 +43,15 @@ test('monthly return uses equity at join, keeps query parameters and freezes the
   assert.equal((await a.call('contest/current')).champion, true)
 })
 
-test('prediction serializes votes, rolls at KST midnight and pays streak once across restarts', async t => {
+test('prediction serializes votes, rolls at KST 09:00 and pays streak once across restarts', async t => {
   const fx = createFixture(t)
   const a = await member(fx), b = await member(fx)
   let today = await a.call('prediction/today')
-  assert.equal(new Date(today.endsAt).getUTCHours(), 15)
+  assert.equal(new Date(today.endsAt).getUTCHours(), 0)
+  assert.equal(new Date(today.endsAt).getUTCMinutes(), 0)
+  assert.equal(today.day, '2023-11-14')
+  assert.equal(today.endsAt, Date.parse('2023-11-15T09:00:00+09:00'))
+  assert.equal(today.remainingMs, today.endsAt - fx.getNow())
   const vote = () => fx.sendApi('prediction/vote', 'POST', a.cookie, { side: 'long' })
   assert.deepEqual((await Promise.all([vote(), vote()])).map(r => r.status).sort(), [200, 400])
   assert.equal((await b.call('prediction/vote', { side: 'short' })).longPct, 50)
@@ -167,6 +171,9 @@ test('daily snapshots reset independently of month, ties pay nothing and waiting
   const result = await a.call('prediction/today')
   assert.equal(result.previous.direction, 'flat')
   assert.equal(result.previous.bonus, 0)
+  assert.equal(fx.getAlarm(), (await a.call('rankings?period=today')).endsAt)
+  fx.advanceTime((await a.call('rankings?period=today')).remainingMs)
+  await fx.hub.alarm()
   assert.equal(fx.getAlarm(), (await a.call('duel/mine')).endsAt)
   await a.call('orders/open', order)
   assert.equal((await a.call('rankings?period=today')).me.profit, 0)
@@ -450,4 +457,35 @@ test('prediction rewards scale from 300,000 up to a 1,000,000 streak cap', async
   }
 
   assert.equal((await a.call('prediction/today')).reward, 1000000)
+})
+
+test('prediction stays open across KST midnight and settles at KST 09:00 (UTC 00:00)', async t => {
+  const fx = createFixture(t)
+  fx.advanceTime(Date.parse('2027-01-02T23:55:00+09:00') - fx.getNow())
+  const a = await member(fx)
+  const initial = await a.call('prediction/today')
+  assert.equal(initial.day, '2027-01-02')
+  assert.equal(initial.endsAt, Date.parse('2027-01-03T09:00:00+09:00'))
+  assert.equal(new Date(initial.endsAt).getUTCHours(), 0)
+  await a.call('prediction/vote', { side: 'long', day: initial.day })
+
+  // Advance 10m across KST midnight to 2027-01-03T00:05:00+09:00: round stays open.
+  fx.advanceTime(10 * 60_000)
+  await fx.hub.alarm()
+  const afterMidnight = await a.call('prediction/today')
+  assert.equal(afterMidnight.day, '2027-01-02')
+  assert.equal(afterMidnight.choice, 'long')
+  assert.equal(afterMidnight.previous, null)
+
+  // Move coin up and advance to 2027-01-03T09:00:00+09:00 (UTC 00:00): round settles.
+  fx.hub.market.rooms[initial.coinId].mult *= 1.05
+  fx.advanceTime(Date.parse('2027-01-03T09:00:00+09:00') - fx.getNow())
+  await fx.hub.alarm()
+  const next = await a.call('prediction/today')
+  assert.equal(next.day, '2027-01-03')
+  assert.equal(next.choice, null)
+  assert.equal(new Date(next.endsAt).getUTCHours(), 0)
+  assert.equal(next.previous.day, '2027-01-02')
+  assert.equal(next.previous.bonus, 300000)
+  assert.equal(await a.balance(), 1300000)
 })

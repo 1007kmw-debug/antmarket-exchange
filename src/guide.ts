@@ -33,7 +33,7 @@ export const steps: Step[] = [
   { page: 'ranking', targets: ['contest', 'podium', 'nav-ranking'], title: '세 대회에 동시에 도전',
     text: '1위 보상은 일간 100만·주간 500만·월간 2,000만콩이고, 참가만 해도 +30만·+100만·+300만콩을 바로 받아요.' },
   { page: 'home', targets: ['games'], title: '친구 대결과 오늘의 방향 예측',
-    text: '6자리 코드로 친구와 겨뤄요. 매일 방향을 맞히면 +30만콩~100만콩 보너스를 받아요.' },
+    text: '6자리 코드로 친구와 겨뤄요. 매일 오전 9시 기준으로 방향을 맞히면 +30만콩~100만콩 보너스를 받아요.' },
   { page: 'portfolio', targets: ['calendar', 'nav-portfolio'], title: '자산에서 내 기록 살피기',
     text: '기본 계좌·대회·친구 대결을 전환해요. 야수 등급과 거래 배지를 보고 날짜별 손익은 달력과 그래프로 비교해요.' },
   { page: 'more', targets: ['invite', 'nav-more'], title: '초대와 설정은 더보기에서',

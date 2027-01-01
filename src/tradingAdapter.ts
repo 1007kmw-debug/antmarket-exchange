@@ -211,13 +211,13 @@ export function receiptToHistoryRow(
       id: receipt.id,
       kind: 'rescue',
       coinId: null,
-      coinName: '긴급 콩 수혈',
+      coinName: '무료 콩 충전',
       side: null,
       leverage: null,
       price: null,
       marginBeans: 0,
       pnl: receipt.amountDelta,
-      statusLabel: '긴급 수혈 지급',
+      statusLabel: '무료 충전 지급',
       frozenAtHalt: false,
       createdAt: receipt.createdAt
     }
@@ -341,7 +341,7 @@ export function formatPortfolioFeedback(
       }
     case 'rescue':
       return {
-        toast: `긴급 콩 수혈 완료 · +${formatBean(r?.amountDelta ?? 500_000)} 지급`,
+        toast: `무료 콩 충전 완료 · +${formatBean(r?.amountDelta ?? 500_000)} 지급`,
         audio: 'rescue',
         haptic: 'profit'
       }

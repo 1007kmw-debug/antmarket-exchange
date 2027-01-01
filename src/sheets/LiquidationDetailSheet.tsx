@@ -87,7 +87,7 @@ export function LiquidationDetailSheet({
             className="btn-long"
             onClick={onOpenRescue}
           >
-            긴급 콩 수혈
+            무료 콩 받기
           </button>
         )}
       </div>

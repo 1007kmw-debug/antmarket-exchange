@@ -99,7 +99,6 @@ import {
   buildLiquidationNoticeFromReceipt,
   formatLiquidationNoticeText,
   resolveLiquidationPopupState,
-  shouldShowFloatingRescueChip,
   shouldSuppressGenericToastForReason,
   type LiquidationNotice
 } from './liquidationPopup'
@@ -1956,7 +1955,7 @@ export function App() {
         }
         refreshEmergencyRescueStatus()
         showToast(
-          err instanceof ApiError ? err.message : '네트워크 오류로 긴급 콩 수혈에 실패했어요.'
+          err instanceof ApiError ? err.message : '네트워크 오류로 무료 콩 충전에 실패했어요.'
         )
       })
       .finally(() => {
@@ -2326,16 +2325,6 @@ export function App() {
         </div>
       </header>
 
-      {shouldShowFloatingRescueChip({
-        isBankrupt: isBankruptNow,
-        rescueModalOpen: rescueOpen,
-        hasLiquidationPopup: !!liquidationNotice
-      }) && (
-        <button type="button" className="rescue-banner" onClick={openRescueModal}>
-          잔고 부족 · 긴급 콩 수혈
-        </button>
-      )}
-
       {/* Settings Floating Popover (keeps bottom navbar visible for live preview) */}
       {settingsOpen && (
         <>
@@ -2481,7 +2470,7 @@ export function App() {
                       className="liq-rescue-btn"
                       onClick={openRescueModal}
                     >
-                      긴급 수혈
+                      무료 콩 받기
                     </button>
                   ) : (
                     <button
@@ -2816,7 +2805,8 @@ export function App() {
             <HomeTab guide={() => setGuide('start')} state={missionState} openMissions={openMissions} equity={equity}
               count={m.activeCoins.length} holdings={marketBalance.openPositionCount}
               openAssets={() => setTab('portfolio')} trade={trade} claim={handleClaimMission}
-              busy={claimingMissionId} error={isServerMode ? missionError : null}/>
+              busy={claimingMissionId} error={isServerMode ? missionError : null}
+              canRescue={isBankruptNow} onOpenRescue={openRescueModal}/>
             <LeagueHome {...leagueLinks} market={m}/>
             <HomeMarket market={m} live={connState === 'live'} moves={moveLog.current.rows}
               trade={trade} open={id => {
@@ -2854,6 +2844,8 @@ export function App() {
               serverRecentTrades={serverRecentTrades}
               openRoom={openRoom}
               openAccount={() => setPanel('account')}
+              canRescue={isBankruptNow}
+              onOpenRescue={openRescueModal}
               links={leagueLinks}
             />
           )}
@@ -2958,6 +2950,8 @@ export function App() {
                 ? '상장 대기 중입니다.'
                 : null
           }
+          canRescue={isBankruptNow}
+          onOpenRescue={openRescueModal}
           handleEnter={handleEnter}
           triggerTap={() => triggerHaptic('tap', mutedRef.current)}
           onClose={() => setEntrySheetOpen(false)}
@@ -3064,7 +3058,7 @@ export function App() {
         />
       )}
 
-      {/* Server-Authoritative Emergency Bean Rescue Modal */}
+      {/* Server-Authoritative Free Bean Recharge Modal */}
       {isServerBankrupt && rescueOpen && (() => {
         const freeRemaining = emergencyRescue?.freeRemaining ?? 3
         const freeLimit = emergencyRescue?.freeLimit ?? 3
@@ -3086,25 +3080,25 @@ export function App() {
           <div className="modal-backdrop" onClick={closeRescueModal}>
             <div className="rescue-card" onClick={e => e.stopPropagation()}>
               <div className="rescue-card-head">
-                <h2>긴급 콩 수혈</h2>
+                <h2>무료 콩 충전</h2>
                 <button type="button" className="order-close-btn" onClick={closeRescueModal}>
                   닫기
                 </button>
               </div>
               <div className={`rescue-quota-pill tabular${hasFree ? '' : ' empty'}`}>
-                오늘 남은 무료 수혈 {freeRemaining}/{freeLimit}회
+                {hasFree ? `오늘 ${freeRemaining}/${freeLimit}회 남음` : `오늘 무료 ${freeLimit}회 모두 사용`}
               </div>
               <p>
                 {hasFree ? (
                   <>
-                    보유 {CURRENCY_UNIT}이 1만{CURRENCY_UNIT} 미만이고 열린 포지션이 없어요.<br />
-                    하루 3회 무료로 <strong>50만{CURRENCY_UNIT}</strong>을 즉시 수혈할 수 있어요.<br />
+                    보유 {CURRENCY_UNIT}이 1만{CURRENCY_UNIT} 미만이고 열린 포지션이 없어 무료로 다시 받을 수 있어요.<br />
+                    하루 {freeLimit}회 <strong>50만{CURRENCY_UNIT}</strong>을 즉시 받을 수 있어요.<br />
                     <span className="color-gold small-tag">(한국 시간 자정 횟수 초기화)</span>
                   </>
                 ) : (
                   <>
-                    오늘 무료 수혈 {freeLimit}회를 모두 사용했어요.<br />
-                    10분 쿨타임마다 기본 <strong>20만{CURRENCY_UNIT}</strong>을 받을 수 있어요.
+                    보유 {CURRENCY_UNIT}이 1만{CURRENCY_UNIT} 미만이고 열린 포지션이 없어 무료로 다시 받을 수 있어요.<br />
+                    오늘 무료 {freeLimit}회를 모두 사용해 10분마다 <strong>20만{CURRENCY_UNIT}</strong>을 받을 수 있어요.
                   </>
                 )}
               </p>
@@ -3119,20 +3113,20 @@ export function App() {
                   onClick={handleServerRescue}
                 >
                   {rescuePending
-                    ? '수혈 처리 중...'
+                    ? '충전 처리 중...'
                     : connState !== 'live'
                       ? '연결 복구 중...'
                       : inCooldown
-                        ? `쿨타임 대기 중 (${formatCooldownMMSS(serverRescueCooldownLeft)})`
+                        ? '10분 후 20만콩 받기'
                         : hasFree
-                          ? '무료 긴급 수혈 (+50만콩)'
-                          : '기본 콩 수혈 (+20만콩)'}
+                          ? '50만콩 받기'
+                          : '20만콩 받기'}
                   <small>
                     {inCooldown
-                      ? `${formatCooldownMMSS(serverRescueCooldownLeft)} 후 재수혈 가능`
+                      ? `${formatCooldownMMSS(serverRescueCooldownLeft)} 남음`
                       : hasFree
-                        ? '즉시 지급 · 쿨타임 없음'
-                        : '10분 쿨타임 · 즉시 지급'}
+                        ? `오늘 ${freeRemaining}/${freeLimit}회 남음 · 즉시 지급`
+                        : '10분 쿨타임 완료 · 즉시 지급'}
                   </small>
                 </button>
               </div>
@@ -3171,19 +3165,19 @@ export function App() {
         )
       })()}
 
-      {/* Offline Fallback Emergency Bean Rescue Modal (opt-in) */}
+      {/* Offline Fallback Free Bean Recharge Modal (opt-in) */}
       {!isServerMode && isOfflineBankrupt && rescueOpen && (
         <div className="modal-backdrop" onClick={closeRescueModal}>
           <div className="rescue-card" onClick={e => e.stopPropagation()}>
             <div className="rescue-card-head">
-              <h2>긴급 콩 수혈</h2>
+              <h2>무료 콩 충전</h2>
               <button type="button" className="order-close-btn" onClick={closeRescueModal}>
                 닫기
               </button>
             </div>
             <p>
-              보유 {CURRENCY_UNIT}이 모두 소진되었습니다.<br />
-              <strong>5초 안에 15회 탭</strong>해 긴급 수혈 시드를 확보하세요!<br />
+              보유 {CURRENCY_UNIT}이 1만{CURRENCY_UNIT} 미만이고 열린 포지션이 없어 무료로 다시 받을 수 있어요.<br />
+              <strong>5초 안에 15회 탭</strong>해 무료 콩을 충전하세요.<br />
               <span className="color-gold small-tag">(25회 이상 달성 시 100만{CURRENCY_UNIT} 지급)</span>
             </p>
             <div className="rescue-timer">
@@ -3201,7 +3195,7 @@ export function App() {
                   }
                 }}
               >
-                긴급 콩 수혈 탭!
+                무료 콩 충전 탭
                 <small>({rescueTaps} / {RESCUE_TARGET_TAPS})</small>
               </button>
               <button

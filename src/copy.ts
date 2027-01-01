@@ -135,7 +135,7 @@ const TOSS_COPY: AppCopy = {
   },
   titles: {
     betrayLegend: '타이밍 이탈 장인',
-    bankruptFrequent: '파산 구제 단골',
+    bankruptFrequent: '재도전 단골',
     chaebol: '야수증권 자산왕',
     whale: '시장 큰손 참여자',
     highMult: '고수익 기록 보유자',
@@ -307,7 +307,7 @@ const GLOBAL_COPY: AppCopy = {
   },
   titles: {
     betrayLegend: '전설의 선동 배신자',
-    bankruptFrequent: '파산 구제 단골',
+    bankruptFrequent: '재도전 단골',
     chaebol: '개미비트 재벌',
     whale: '여의도 큰손 세력',
     highMult: '화성 탐험대장',

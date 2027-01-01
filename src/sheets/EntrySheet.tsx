@@ -74,6 +74,8 @@ type Props = {
   setLeverage: (value: Leverage) => void
   pending?: boolean
   disabledReason?: string | null
+  canRescue?: boolean
+  onOpenRescue?: () => void
   handleEnter: (coinId: string, side: TradeSide, stake: number) => void
   triggerTap: () => void
   onClose: () => void
@@ -91,6 +93,8 @@ export function EntrySheet({
   setLeverage,
   pending = false,
   disabledReason = null,
+  canRescue = false,
+  onOpenRescue,
   handleEnter,
   triggerTap,
   onClose
@@ -224,6 +228,22 @@ export function EntrySheet({
             <span className="entry-cash-pill">{formatBean(cash)}</span>
           </div>
         </div>
+
+        {canRescue && onOpenRescue && (
+          <div className="entry-rescue-strip">
+            <span>주문 가능 콩이 부족해요 (최소 1만{CURRENCY_UNIT})</span>
+            <button
+              type="button"
+              className="entry-rescue-btn"
+              onClick={() => {
+                onClose()
+                onOpenRescue()
+              }}
+            >
+              무료 콩 받기
+            </button>
+          </div>
+        )}
 
         <div className="entry-order-box">
           <div className="entry-order-top">

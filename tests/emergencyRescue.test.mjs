@@ -30,10 +30,12 @@ test('emergency rescue grants 3x 500k free/day, then 200k per 10-min cooldown, r
 
   // Ineligible with starting cash or an open position.
   assert.equal((await a.status()).eligible, false)
-  await a.rescue(400)
+  const ineligible1 = await a.rescue(400)
+  assert.doesNotMatch(ineligible1.error, /수혈|파산|구제|원/)
   await a.open(INITIAL_SEED)
   assert.equal((await a.status()).eligible, false)
-  await a.rescue(400)
+  const ineligible2 = await a.rescue(400)
+  assert.doesNotMatch(ineligible2.error, /수혈|파산|구제|원/)
 
   // Liquidate position so cash drops to 0.
   fx.hub.market.rooms.mon.mult = 0.7
@@ -70,7 +72,8 @@ test('emergency rescue grants 3x 500k free/day, then 200k per 10-min cooldown, r
   assert.equal(waiting.freeRemaining, 0)
   assert.equal(waiting.cooldownRemainingMs, 600_000)
   assert.equal(waiting.nextRewardBeans, 200_000)
-  await a.rescue(400)
+  const cooldownErr = await a.rescue(400)
+  assert.doesNotMatch(cooldownErr.error, /수혈|파산|구제|원/)
 
   // Advance 9m59s: still blocked.
   fx.advanceTime(599_000)

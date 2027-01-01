@@ -1,4 +1,5 @@
 import { COIN_BY_ID } from '../src/coins.ts'
+import { kst09SessionDay } from '../src/dailyOpen.ts'
 import { INITIAL_SEED, type MarketState } from '../src/engine.ts'
 import { kstTodayKey } from '../src/leaderboard.ts'
 import { calcLeveragedPnl, type Leverage } from '../src/leverage.ts'
@@ -57,6 +58,8 @@ type Outcome = { day: string; direction: Vote | 'flat'; price: number; bonus: nu
 export type LeagueState = {
   day: string
   close: number
+  predictionDay?: string
+  predictionClose?: number
   coinId: string
   reference: number
   votes: Map<string, Vote>
@@ -84,12 +87,25 @@ function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw new OrderError(message)
 }
 
-function round(m: MarketState, now: number) {
+function predDayOf(s: LeagueState) {
+  return s.predictionDay ?? s.day
+}
+
+function predCloseOf(s: LeagueState) {
+  return s.predictionClose ?? s.close
+}
+
+function kstDayWindow(now: number) {
   const day = kstTodayKey(now)
-  const close = Date.parse(day + 'T00:00:00+09:00') + DAY
+  return { day, close: Date.parse(day + 'T00:00:00+09:00') + DAY }
+}
+
+function predictionRound(m: MarketState, now: number) {
+  const predictionDay = kst09SessionDay(now)
+  const predictionClose = Date.parse(predictionDay + 'T00:00:00Z') + DAY
   const pool = m.activeCoins.filter(c => !c.delistable)
-  const coin = pool[Math.floor(close / DAY) % pool.length]
-  return { day, close, coinId: coin.id, reference: coin.basePrice * m.rooms[coin.id].mult }
+  const coin = pool[Math.floor(predictionClose / DAY) % pool.length]
+  return { predictionDay, predictionClose, coinId: coin.id, reference: coin.basePrice * m.rooms[coin.id].mult }
 }
 
 function monthEnd(day: string) {
@@ -194,7 +210,7 @@ export class League {
     const start = new Map<string, Mark>()
     for (const p of (await this.players()).values()) start.set(p.id, { asset: p.asset, at: now, hits: 0 })
     const state: LeagueState = {
-      ...round(this.market, now), today: start, month: start, contest: new Map(), votes: new Map(),
+      ...kstDayWindow(now), ...predictionRound(this.market, now), today: start, month: start, contest: new Map(), votes: new Map(),
       streaks: new Map(), results: new Map(), hits: new Map(), duels: new Map(), mine: new Map(),
       invites: new Map(), owners: new Map(), redeemed: new Set(), pending: []
     }
@@ -207,7 +223,7 @@ export class League {
     const s = this.state
     if (!s) return Infinity
     if (this.schedule?.state === s) return this.schedule.at
-    let next = s.close
+    let next = Math.min(s.close, predCloseOf(s))
     for (const duel of s.duels.values()) if (!duel.final) next = Math.min(next, duel.endsAt)
     this.schedule = { state: s, at: next }
     return next
@@ -236,6 +252,12 @@ export class League {
   async advance(now: number) {
     const s = this.state
     if (!s) return
+    if (s.predictionDay == null || s.predictionClose == null) {
+      if (s.votes.size === 0) Object.assign(s, predictionRound(this.market, now))
+      else { s.predictionDay = s.day; s.predictionClose = s.close }
+      this.schedule = undefined
+      await this.save(s)
+    }
     if (s.pending.length) await this.flush(s)
     if (now < this.deadline) return
     this.schedule = undefined
@@ -247,8 +269,10 @@ export class League {
       duel.final = new Map()
       for (const user of duel.starts.keys()) duel.final.set(user, marks.get(user)!)
     }
-    if (now >= s.close) {
-      const next = round(this.market, now)
+    const predClose = predCloseOf(s)
+    if (now >= predClose) {
+      const predDay = predDayOf(s)
+      const nextPred = predictionRound(this.market, now)
       const price = this.market.rooms[s.coinId].mult * COIN_BY_ID[s.coinId].basePrice
       const direction = price === s.reference ? 'flat' : price > s.reference ? 'long' : 'short'
       const streaks = new Map<string, number>()
@@ -260,12 +284,16 @@ export class League {
           streaks.set(user, streak)
           s.hits.set(user, (s.hits.get(user) ?? 0) + 1)
           bonus = predictionReward(prevStreak)
-          s.pending.push({ user, id: 'league:vote:' + s.day + ':' + user, at: s.close, beans: bonus })
+          s.pending.push({ user, id: 'league:vote:' + predDay + ':' + user, at: predClose, beans: bonus })
         }
-        s.results.set(user, { day: s.day, direction, price, vote, bonus })
+        s.results.set(user, { day: predDay, direction, price, vote, bonus })
       }
-      s.streaks = now >= s.close + DAY ? new Map() : streaks
+      s.streaks = now >= predClose + DAY ? new Map() : streaks
       s.votes.clear()
+      Object.assign(s, nextPred)
+    }
+    if (now >= s.close) {
+      const nextDay = kstDayWindow(now)
       s.today = marks
       // Use one pre-payment market snapshot for all simultaneous finishes.
       const winners = s.winners ??= {}
@@ -286,7 +314,7 @@ export class League {
           s.champion = podium[0]?.publicId
         }
       }
-      Object.assign(s, next)
+      Object.assign(s, nextDay)
     }
     await this.save(s)
     await this.flush(s)
@@ -304,7 +332,7 @@ export class League {
     // A finished duel always shows its sealed result, even after another KST rollover.
     const baseline = tier || (scope === 'friends' && duel?.final) ? undefined :
       period === 'today' ? s.today : period === 'month' ? s.month : undefined
-    const votingSince = period === 'today' ? s.day : period === 'month' ? s.day.slice(0, 7) + '-01' : ''
+    const votingSince = period === 'today' ? predDayOf(s) : period === 'month' ? s.day.slice(0, 7) + '-01' : ''
     const rows = []
     for (const p of players.values()) {
       if (scope === 'all' && metric === 'prediction' && !s.votes.has(p.id)) {
@@ -326,8 +354,9 @@ export class League {
     rows.sort((a, b) => b.value - a.value || a.publicId.localeCompare(b.publicId))
     const ranked = rows.map((row, i) => ({ ...row, rank: i + 1 }))
     const close = tier ? contestEnd(s, tier) : scope === 'friends' ? duel?.endsAt : period === 'month'
-      ? monthEnd(s.day) : period === 'today' ? s.close : undefined
-    const endsAt = !tier && period === 'today' && close ? Math.min(close, s.close) : close ?? null
+      ? monthEnd(s.day) : period === 'today' ? (metric === 'prediction' ? predCloseOf(s) : s.close) : undefined
+    const endsAt = !tier && period === 'today' && close && !(scope === 'all' && metric === 'prediction')
+      ? Math.min(close, s.close) : close ?? null
     return { tier, rankings: ranked.slice(0, 20), me: ranked.find(r => r.self) ?? null, participants: rows.length,
       endsAt, serverTime: now, remainingMs: endsAt == null ? null : Math.max(0, endsAt - now) }
   }
@@ -346,8 +375,10 @@ export class League {
       return this.board(s, players, user, scope, period, metric, now)
     }
     if (path.startsWith('/api/prediction/')) {
+      const predDay = predDayOf(s)
+      const predClose = predCloseOf(s)
       if (path.endsWith('/vote')) {
-        check(data.day === undefined || data.day === s.day, '새 회차가 시작됐어요.')
+        check(data.day === undefined || data.day === predDay, '새 회차가 시작됐어요.')
         check(!s.votes.has(user), '이미 선택했어요.')
         const side = data.side
         check(side === 'long' || side === 'short', '방향을 선택해 주세요.')
@@ -359,7 +390,7 @@ export class League {
       const longs = [...s.votes.values()].filter(v => v === 'long').length
       const longPct = total ? Math.round(100 * longs / total) : 50
       const streak = s.streaks.get(user) ?? 0
-      return { day: s.day, endsAt: s.close, remainingMs: s.close - now, coinId: coin.id, name: coin.name,
+      return { day: predDay, endsAt: predClose, remainingMs: Math.max(0, predClose - now), coinId: coin.id, name: coin.name,
         reference: s.reference, price: coin.basePrice * this.market.rooms[coin.id].mult,
         participants: total, longPct, shortPct: 100 - longPct, choice: s.votes.get(user) ?? null,
         streak, reward: predictionReward(streak), previous: s.results.get(user) ?? null }

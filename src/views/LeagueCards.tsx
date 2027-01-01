@@ -167,7 +167,7 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
           <span>기준가<b>{formatPriceBean(prediction.reference)}</b></span>
           <span>현재가<b>{formatPriceBean(coin && room ? coin.basePrice * room.mult : prediction.price)}</b></span>
         </div>
-        <p>한국 시간 자정에 기준가와 비교해요. 보합은 적중에서 제외돼요. 맞히면 +30만콩~100만콩을 받아요 (연속 적중 시 10만콩씩 증가).</p>
+        <p>매일 오전 9시에 기준가와 비교해요. 보합은 적중에서 제외돼요. 맞히면 +30만콩~100만콩을 받아요 (연속 적중 시 10만콩씩 증가).</p>
         <div className="vote-actions">
           {(['long', 'short'] as const).map((side, i) =>
             <button key={side} aria-pressed={prediction.choice === side}
