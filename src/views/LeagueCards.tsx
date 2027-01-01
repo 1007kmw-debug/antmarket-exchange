@@ -1,5 +1,6 @@
 import { Metric, pnlTone } from './Records'
 import { useState } from 'react'
+import { formatPredictionChange } from '../chartUtils'
 import { formatBean, formatCompactBean, formatPriceBean } from '../currency'
 import type { MarketState } from '../engine'
 import { TrophyNavIcon, WaveBoltIcon } from '../Icons'
@@ -240,6 +241,8 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
   const { now, duel } = league
   const coin = market.activeCoins.find(c => c.id === prediction?.coinId)
   const room = coin && market.rooms[coin.id]
+  const currentPrice = prediction ? (coin && room ? coin.basePrice * room.mult : prediction.price) : 0
+  const change = prediction ? formatPredictionChange(currentPrice, prediction.reference) : null
   return <div data-tour-id="games">
     <section className="section-card league-open">
       <h3><TrophyNavIcon size={18}/> 열린 대회 · 대결</h3>
@@ -261,7 +264,13 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
         <div className="pair"><strong>{prediction.name}</strong><b>{timeLeft(prediction.endsAt, now)}</b></div>
         <div className="pair quote-vote">
           <span>기준가<b>{formatPriceBean(prediction.reference)}</b></span>
-          <span>현재가<b>{formatPriceBean(coin && room ? coin.basePrice * room.mult : prediction.price)}</b></span>
+          <span>
+            현재가
+            <b className="quote-vote-live tabular">
+              <span>{formatPriceBean(currentPrice)}</span>
+              {change && <small className={`quote-vote-chg ${change.tone}`}>{change.label}</small>}
+            </b>
+          </span>
         </div>
         <p>매일 오전 9시에 기준가와 비교해요. 보합은 적중에서 제외돼요. 맞히면 +30만콩~100만콩을 받아요 (연속 적중 시 10만콩씩 증가).</p>
         <div className="vote-actions">

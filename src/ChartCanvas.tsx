@@ -8,7 +8,8 @@ import {
   MAX_VISIBLE_CANDLES,
   MIN_VISIBLE_CANDLES,
   computeCandleViewport,
-  formatChartTime,
+  formatKstClock,
+  resolveCandleWallTimeMs,
   getRoomLivePrice
 } from './chartUtils'
 import { COUNTDOWN_SEC, type Candle, type Position, type RoomState } from './engine'
@@ -27,6 +28,7 @@ type Props = {
   theme: ChartTheme
   showTopTimeframeBar?: boolean
   playback?: LivePlayback
+  serverOffsetMs?: number
 }
 
 const UP_COLOR = '#f04452'
@@ -214,11 +216,13 @@ export function ChartCanvas({
   onTimeframeChange,
   theme,
   playback,
+  serverOffsetMs = 0,
   showTopTimeframeBar = false
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const propsRef = useRef({ room, coin, position, nowSec, timeframeSec, theme })
-  propsRef.current = { room, coin, position, nowSec, timeframeSec, theme }
+  const propsRef = useRef({ room, coin, position, nowSec, timeframeSec, theme, serverOffsetMs })
+  propsRef.current = { room, coin, position, nowSec, timeframeSec, theme, serverOffsetMs }
+  const epochRef = useRef<{ key: string; epochMs: number } | null>(null)
 
   const viewRef = useRef({
     visibleCount: DEFAULT_VISIBLE_CANDLES,
@@ -383,7 +387,7 @@ export function ChartCanvas({
     resize()
 
     const render = () => {
-      const { room: r, coin: c, position: pos, nowSec: curNowSec, timeframeSec: tf, theme: curTheme } = propsRef.current
+      const { room: r, coin: c, position: pos, nowSec: curNowSec, timeframeSec: tf, theme: curTheme, serverOffsetMs: curServerOffsetMs } = propsRef.current
       const pal = curTheme === 'light' ? LIGHT_PALETTE : DARK_PALETTE
       const isDelisted = r.status === 'delisted' || r.phase === 'rugged'
 
@@ -876,22 +880,47 @@ export function ChartCanvas({
         ctx.fillText(`기준가 ${formatPriceBean(c.basePrice)}`, padL, 12)
       }
 
-      // Bottom time axis along plot edge
+      // Bottom time axis along plot edge (KST wall clock)
       if (visible.length >= 2) {
+        const nowWallMs = Date.now() + curServerOffsetMs
+        const latestSec = latestOverall ? latestOverall.time : r.phaseElapsed
+        const rawEpochMs =
+          isDelisted && r.delistedAt != null
+            ? nowWallMs + (r.delistedAt - curNowSec) * 1000 - latestSec * 1000
+            : nowWallMs - Math.max(r.phaseElapsed, latestSec) * 1000
+        const epochKey = `${c.id}:${r.roundNum}:${isDelisted ? 1 : 0}:${r.phase === 'countdown' ? 1 : 0}`
+        if (
+          !epochRef.current ||
+          epochRef.current.key !== epochKey ||
+          Math.abs(rawEpochMs - epochRef.current.epochMs) > 3500
+        ) {
+          epochRef.current = { key: epochKey, epochMs: Math.round(rawEpochMs / 1000) * 1000 }
+        }
+        const roomEpochMs = epochRef.current.epochMs
+
         ctx.font = '600 9.5px -apple-system, BlinkMacSystemFont, sans-serif'
         ctx.fillStyle = pal.timeLabel
         ctx.textBaseline = 'middle'
         const firstCd = visible[0]
         const midIdx = Math.floor((visible.length - 1) / 2)
         const midCd = visible[midIdx]
+        const firstX = padL
+        const midX = padL + (midIdx + 0.5) * slotW
+        const lastX = padL + (visible.length - 0.5) * slotW
+        const minGap = tf >= 60 ? 40 : 52
+        const firstLabel = formatKstClock(resolveCandleWallTimeMs(firstCd.time, roomEpochMs), tf)
+        const midLabel = formatKstClock(resolveCandleWallTimeMs(midCd.time, roomEpochMs), tf)
+        const lastLabel = formatKstClock(resolveCandleWallTimeMs(lastVisible.time, roomEpochMs), tf)
         ctx.textAlign = 'left'
-        ctx.fillText(formatChartTime(firstCd.time), padL, padT + plotH + 11)
-        if (visible.length >= 6) {
+        ctx.fillText(firstLabel, firstX, padT + plotH + 11)
+        if (visible.length >= 6 && midX - firstX >= minGap && lastX - midX >= minGap) {
           ctx.textAlign = 'center'
-          ctx.fillText(formatChartTime(midCd.time), padL + (midIdx + 0.5) * slotW, padT + plotH + 11)
+          ctx.fillText(midLabel, midX, padT + plotH + 11)
         }
-        ctx.textAlign = 'right'
-        ctx.fillText(formatChartTime(lastVisible.time), padL + (visible.length - 0.5) * slotW, padT + plotH + 11)
+        if (lastX - firstX >= minGap) {
+          ctx.textAlign = 'right'
+          ctx.fillText(lastLabel, lastX, padT + plotH + 11)
+        }
       }
 
       if (animate && document.visibilityState === 'visible') frame = requestAnimationFrame(render)

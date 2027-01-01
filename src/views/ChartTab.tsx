@@ -111,6 +111,7 @@ export function ChartTab({
             timeframeSec={timeframeSec}
             onTimeframeChange={setTimeframeSec}
             theme={theme}
+            serverOffsetMs={serverOffsetMs}
             showTopTimeframeBar={false}
           />
         </div>
@@ -262,6 +263,7 @@ export function ChartTab({
             timeframeSec={timeframeSec}
             onTimeframeChange={setTimeframeSec}
             theme={theme}
+            serverOffsetMs={serverOffsetMs}
             showTopTimeframeBar={false}
           />
         </div>

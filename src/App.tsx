@@ -35,7 +35,7 @@ import { calcRefChangePct, getCoinRefPrice, hasMarketDailyOpen } from './dailyOp
 import { MarketAudio } from './audio'
 import type { ChartTheme } from './ChartCanvas'
 import { type TimeframeSec } from './chartTimeframe'
-import { getRoomLivePrice } from './chartUtils'
+import { computeNavGlassVars, getRoomLivePrice } from './chartUtils'
 import { LivePlayback } from './livePlayback'
 import type { MarketBalanceInput } from './marketSummary'
 import {
@@ -2267,12 +2267,7 @@ export function App() {
     } else setTab(page)
   }
 
-  const glassRatio = navGlassTransparency / 100
-  const shellStyle = {
-    '--glass-alpha': (0.90 - glassRatio * 0.78).toFixed(3),
-    '--glass-blur': `${Math.round(24 - glassRatio * 14)}px`,
-    '--glass-sheen': (0.20 - glassRatio * 0.10).toFixed(3)
-  } as React.CSSProperties
+  const shellStyle = computeNavGlassVars(navGlassTransparency) as React.CSSProperties
 
   return (
     <div className="app-shell" data-copy-mode={DEFAULT_COPY_MODE} style={shellStyle}>
@@ -2946,7 +2941,11 @@ export function App() {
 
       {/* Floating Liquid Glass Island Navbar (lobby tabs only) */}
       {!selectedCoin && (
-        <nav className="bottom-nav liquid-island" aria-label="메인 메뉴">
+        <nav
+          className="bottom-nav liquid-island"
+          data-glass-clear={navGlassTransparency >= 100 ? 'true' : undefined}
+          aria-label="메인 메뉴"
+        >
           {[
             { id: 'home', label: '홈', icon: <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M3 10 12 3 21 10V21H15V14H9V21H3Z"/></svg> },
             { id: 'ranking', label: '랭킹', icon: <TrophyNavIcon size={19}/> },
