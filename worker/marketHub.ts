@@ -1,4 +1,4 @@
-import { League, leagueRoutes, type LeagueState } from './league.ts'
+import { authorizedReset, League, leagueRoutes, resetPath, type LeagueState } from './league.ts'
 import { COIN_BY_ID } from '../src/coins.ts'
 import { COPY, type CopyMode } from '../src/copy.ts'
 import { getRoomLivePrice } from '../src/chartUtils.ts'
@@ -71,7 +71,14 @@ export interface ServerWebSocket {
   deserializeAttachment(): unknown
 }
 
+interface LeagueResetTransaction {
+  get(key: string): Promise<unknown>
+  put(key: string, value: boolean): Promise<void>
+  delete(key: string): Promise<boolean>
+}
+
 export interface DurableObjectStorage {
+  transaction<T>(run: (tx: LeagueResetTransaction) => Promise<T>): Promise<T>
   get(key: 'league-v1'): Promise<LeagueState | undefined>
   get(key: string): Promise<Checkpoint | undefined>
   put(key: string, value: Checkpoint | LeagueState): Promise<void>
@@ -100,6 +107,7 @@ export interface DurableObjectNamespace {
 }
 
 export interface MarketHubEnv {
+  ADMIN_RESET_KEY?: string
   DB: D1Database
   COPY_MODE?: CopyMode
 }
@@ -604,8 +612,14 @@ export class MarketHub {
 
   // Awaiting D1 yields the DO input gate. Keep commands, ticks and socket reads
   // in one queue even while external I/O is in flight.
+  private enqueue<T>(action: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(action)
+    this.tail = run.then(() => {}, () => { this.loaded = false })
+    return run
+  }
+
   private serial<T>(action: () => Promise<T>): Promise<T> {
-    const run = this.tail.then(async () => {
+    return this.enqueue(async () => {
       if (!this.loaded) {
         const saved = await this.ctx.storage.get('trading-v1')
         await this.trading.restore()
@@ -638,8 +652,6 @@ export class MarketHub {
       await this.league.advance(this.now())
       return action()
     })
-    this.tail = run.then(() => {}, () => { this.loaded = false })
-    return run
   }
 
   private checkpoint(pending: Exit[], halts: Halt[] = []) {
@@ -649,6 +661,25 @@ export class MarketHub {
   }
 
   fetch(request: Request) {
+    if (new URL(request.url).pathname === resetPath) {
+      const headers = { 'cache-control': 'no-store' }
+      if (!authorizedReset(request, this.env.ADMIN_RESET_KEY)) {
+        return Promise.resolve(Response.json({ error: 'Not found' }, { status: 404, headers }))
+      }
+      // Keep ordering with trades and alarms, but bypass restore, replay and
+      // league.advance: even a past-due round must not trigger wallet writes.
+      return this.enqueue(async () => {
+        const reset = await this.ctx.storage.transaction(async tx => {
+          if (await tx.get('league-reset-v1')) return false
+          await tx.delete('league-v1')
+          await tx.put('league-reset-v1', true)
+          return true
+        })
+        if (!reset) return Response.json({ error: 'Already reset' }, { status: 409, headers })
+        this.league.clear()
+        return Response.json({ ok: true }, { headers })
+      })
+    }
     return this.serial(() => this.handleRequest(request))
   }
 

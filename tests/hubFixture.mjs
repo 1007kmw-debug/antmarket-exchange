@@ -68,6 +68,7 @@ export function createFixture(t, options = {}) {
   }
 
   let nowMs = 1_700_000_000_000
+  let calls = 0
   let seed = 1337
   const rng = options.random ?? (() => {
     seed = (seed * 1664525 + 1013904223) >>> 0
@@ -80,6 +81,17 @@ export function createFixture(t, options = {}) {
   const checkpoints = new Map()
   const ctx = {
     storage: {
+      transaction: async run => {
+        const staged = structuredClone(checkpoints)
+        const result = await run({
+          get: async key => staged.get(key),
+          put: async (key, value) => { staged.set(key, value) },
+          delete: async key => staged.delete(key)
+        })
+        checkpoints.clear()
+        for (const [key, value] of staged) checkpoints.set(key, value)
+        return result
+      },
       get: async key => structuredClone(checkpoints.get(key)),
       put: async (key, value) => { checkpoints.set(key, structuredClone(value)) },
       getAlarm: async () => scheduledAlarm,
@@ -101,9 +113,9 @@ export function createFixture(t, options = {}) {
     }
   }
 
-  const createHub = () => new MarketHub(ctx, { DB, COPY_MODE: 'toss' }, {
+  const createHub = () => new MarketHub(ctx, { DB, COPY_MODE: 'toss', ADMIN_RESET_KEY: options.adminKey }, {
     now: () => nowMs,
-    random: rng,
+    random: () => { calls++; return rng() },
     createWebSocketPair: () => {
       const server = makeMockSocket()
       const client = makeMockSocket()
@@ -137,7 +149,7 @@ export function createFixture(t, options = {}) {
         headers: { cookie, 'cf-connecting-ip': ip, ...headers },
         body: data !== undefined ? JSON.stringify(data) : undefined
       }),
-      { DB, COPY_MODE: 'toss', MARKET_HUB }
+      { DB, COPY_MODE: 'toss', MARKET_HUB, ADMIN_RESET_KEY: options.adminKey }
     )
 
   const createGuest = async (nickname) => {
@@ -177,11 +189,13 @@ export function createFixture(t, options = {}) {
     sql,
     DB,
     get hub() { return hub },
+    checkpoint: key => ctx.storage.get(key),
     restart() { hub = createHub() },
     sendApi,
     createGuest,
     connectWs,
     getNow: () => nowMs,
+    randomCalls: () => calls,
     advanceTime: ms => {
       nowMs += ms
     },

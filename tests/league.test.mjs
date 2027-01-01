@@ -4,6 +4,8 @@ import { createFixture } from './hubFixture.mjs'
 import { aitOrigins } from '../src/aitConfig.ts'
 import { leagueRoutes } from '../worker/league.ts'
 
+const order = { coinId: 'mon', side: 'long', leverage: 1, marginBeans: 100000 }
+
 async function member(fx) {
   const guest = await fx.createGuest()
   const call = async (path, data, status = 200) => {
@@ -135,8 +137,12 @@ test('all league routes require authenticated web or allowed mini-app sessions',
 test('top 20 does not hide the viewer below the cutoff or leak private identifiers', async t => {
   const fx = createFixture(t)
   const a = await member(fx)
+  await a.call('orders/open', order)
   for (let i = 0; i < 21; i++) {
     const peer = await member(fx)
+    const opened = await fx.sendApi('orders/open', 'POST', peer.cookie, order,
+      { 'cf-connecting-ip': '192.0.2.' + (i + 1) })
+    assert.equal(opened.status, 200)
     fx.sql.prepare('UPDATE wallets SET cash=cash+? WHERE user_id=?').run(i + 1, peer.internalId)
   }
   const board = await a.call('rankings?scope=all&period=all&metric=profit')
@@ -158,9 +164,10 @@ test('daily snapshots reset independently of month, ties pay nothing and waiting
   const result = await a.call('prediction/today')
   assert.equal(result.previous.direction, 'flat')
   assert.equal(result.previous.bonus, 0)
+  assert.equal(fx.getAlarm(), (await a.call('duel/mine')).endsAt)
+  await a.call('orders/open', order)
   assert.equal((await a.call('rankings?period=today')).me.profit, 0)
   assert.equal((await a.call('rankings?period=month')).me.profit, bonus.reward)
-  assert.equal(fx.getAlarm(), (await a.call('duel/mine')).endsAt)
   fx.advanceTime(86400000)
   await b.call('duel/join', { code }, 400)
   assert.equal((await a.call('duel/mine')).status, 'finished')
@@ -239,4 +246,116 @@ test('each track keeps its own entry equity and resets only on its KST boundary'
     assert.deepEqual(current.tiers.map(x => x.joined), tiers.map((_, j) => j > i))
     assert.equal(await a.balance(), 1000300 + [1000000, 6000000, 26000000][i])
   }
+})
+
+test('all rankings use actual positions, including flat trades and positions carried over KST boundaries', async t => {
+  const fx = createFixture(t)
+  const idle = await member(fx), bonusOnly = await member(fx), closed = await member(fx), held = await member(fx)
+  const board = (period, metric) => idle.call('rankings?scope=all&period=' + period + '&metric=' + metric)
+  await bonusOnly.call('referral/redeem', { code: (await idle.call('referral/me')).code })
+  await idle.call('contest/join', { tier: 'daily' })
+  assert.equal((await board('all', 'profit')).participants, 0)
+  assert.equal((await idle.call('rankings?scope=contest&period=daily')).me.rank, 1)
+  await closed.call('orders/open', order)
+  await closed.call('orders/close', { coinId: order.coinId, mode: 'all' })
+  await held.call('orders/open', order)
+  await held.call('orders/open', { ...order, coinId: 'mint' })
+  for (const metric of ['return', 'profit', 'asset']) {
+    const result = await board('today', metric)
+    assert.equal(result.me, null)
+    assert.equal(result.participants, 2)
+    assert.deepEqual(result.rankings.map(row => row.publicId).sort(), [closed.publicId, held.publicId].sort())
+    assert.ok(result.rankings.every(row => row.returnRate === 0))
+  }
+  assert.ok((await closed.call('rankings')).me)
+  fx.advanceTime((await board('today', 'return')).remainingMs)
+  assert.deepEqual((await board('today', 'asset')).rankings.map(r => r.publicId), [held.publicId])
+  assert.equal((await board('month', 'profit')).participants, 2)
+  fx.advanceTime((await board('month', 'profit')).remainingMs)
+  fx.restart()
+  assert.equal((await board('month', 'return')).participants, 1)
+  assert.equal((await board('all', 'profit')).participants, 2)
+})
+
+test('prediction rankings include unscored votes and settled misses only in the voted period', async t => {
+  const fx = createFixture(t)
+  const voter = await member(fx), trader = await member(fx)
+  await trader.call('orders/open', order)
+  const board = period => trader.call('rankings?metric=prediction&period=' + period)
+  assert.equal((await board('all')).participants, 0)
+  const round = await voter.call('prediction/vote', { side: 'short' })
+  const today = await board('today')
+  assert.equal(today.me, null)
+  assert.deepEqual(today.rankings.map(r => [r.publicId, r.prediction]), [[voter.publicId, 0]])
+  fx.hub.market.rooms[round.coinId].mult *= 1.1
+  fx.advanceTime(round.remainingMs)
+  assert.equal((await board('today')).participants, 0)
+  assert.equal((await board('month')).participants, 1)
+  fx.advanceTime((await board('month')).remainingMs)
+  fx.restart()
+  assert.equal((await board('month')).participants, 0)
+  assert.equal((await board('all')).rankings[0].prediction, 0)
+})
+
+test('admin reset stays hidden for absent, blank or mismatched credentials before reaching the hub', async t => {
+  const key = crypto.randomUUID()
+  for (const adminKey of [undefined, '', '   ', crypto.randomUUID()]) {
+    const fx = createFixture(t, { adminKey })
+    const a = await member(fx)
+    await a.call('contest/join', { tier: 'weekly' })
+    const before = await fx.checkpoint('league-v1')
+    const headers = { 'X-Admin-Reset-Key': key, origin: 'https://invalid.example' }
+    assert.equal((await fx.sendApi('admin/reset-league', 'POST', a.cookie, {}, headers)).status, 404)
+    assert.equal((await fx.hub.fetch(new Request('https://market-hub/api/admin/reset-league', {
+      method: 'POST', headers
+    }))).status, 404)
+    assert.deepEqual(await fx.checkpoint('league-v1'), before)
+    assert.equal(await fx.checkpoint('league-reset-v1'), undefined)
+  }
+})
+
+test('authorized reset only clears league state once, with no settlement or market replay', async t => {
+  const adminKey = crypto.randomUUID()
+  const fx = createFixture(t, { adminKey })
+  const a = await member(fx), b = await member(fx)
+  await a.call('orders/open', order)
+  const { code } = await a.call('referral/me')
+  await b.call('referral/redeem', { code })
+  const duel = await a.call('duel/create', {})
+  await b.call('duel/join', { code: duel.code })
+  for (const tier of ['daily', 'weekly', 'monthly']) await a.call('contest/join', { tier })
+  const vote = await a.call('prediction/vote', { side: 'long' })
+  fx.advanceTime(vote.remainingMs)
+  const headers = { 'X-Admin-Reset-Key': adminKey }
+  const reset = () => fx.sendApi('admin/reset-league', 'POST', '', undefined, headers)
+  const market = structuredClone(fx.hub.market)
+  const trading = await fx.checkpoint('trading-v1')
+  const alarm = fx.getAlarm()
+  const rng = fx.randomCalls()
+  const db = () => fx.sql.prepare('SELECT total_changes() AS n').get().n
+  const writes = db()
+  assert.equal((await fx.sendApi('admin/reset-league', 'GET', '', undefined, headers)).status, 404)
+  assert.equal((await fx.sendApi('admin/reset-league', 'POST', a.cookie)).status, 404)
+  assert.deepEqual((await Promise.all([reset(), reset()])).map(r => r.status).sort(), [200, 409])
+  assert.equal(await fx.checkpoint('league-v1'), undefined)
+  assert.equal(await fx.checkpoint('league-reset-v1'), true)
+  assert.deepEqual(await fx.checkpoint('trading-v1'), trading)
+  assert.deepEqual(fx.hub.market, market)
+  assert.equal(fx.getAlarm(), alarm)
+  assert.equal(fx.randomCalls(), rng)
+  assert.equal(db(), writes)
+  assert.equal((await a.call('duel/mine')).status, 'none')
+  assert.ok((await a.call('contest/current')).tiers.every(x => !x.joined && x.participants === 0))
+  const next = await a.call('prediction/today')
+  assert.equal(next.participants, 0)
+  assert.equal(next.previous, null)
+  assert.equal((await b.call('referral/me')).redeemed, false)
+  await b.call('referral/redeem', { code }, 400)
+  assert.equal((await a.call('portfolio')).positions.length, 1)
+  await a.call('contest/join', { tier: 'weekly' })
+  fx.restart()
+  const after = await fx.checkpoint('league-v1')
+  assert.equal((await reset()).status, 409)
+  assert.deepEqual(await fx.checkpoint('league-v1'), after)
+  assert.equal((await a.call('contest/current?tier=weekly')).joined, true)
 })

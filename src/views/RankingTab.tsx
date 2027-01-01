@@ -83,6 +83,9 @@ export function RankingTab({ league, openDuel }: { league: LeagueUI; openDuel: (
       {!board ? <p>{result?.failed ? '순위를 다시 불러올게요.' : league.message}</p>
         : board.endsAt ? <Metric label="마감까지">{timeLeft(board.endsAt, now)}</Metric>
         : <p>{scope === 2 ? '코드로 친구와 24시간 수익률을 겨뤄요.' : '첫 계좌부터 지금까지의 기록이에요.'}</p>}
+      {scope === 0 && board && !mine && <p>{metric === 2
+        ? '해당 기간에 방향 예측에 참여하면 순위에 올라요.'
+        : '해당 기간에 거래하거나 포지션을 보유하면 순위에 올라요.'}</p>}
       {scope === 1 && contest && <>
         <div className="contest-prizes">
           {contest.rewards.map((beans, i) => <div key={i}><small>{i + 1}위</small>{formatBean(beans)}</div>)}

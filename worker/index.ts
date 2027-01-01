@@ -1,4 +1,4 @@
-import { leagueRoutes } from './league.ts'
+import { authorizedReset, leagueRoutes, resetPath } from './league.ts'
 import { aitOrigins } from '../src/aitConfig.ts'
 import {
   kstTodayKey,
@@ -51,6 +51,7 @@ interface Env {
   ASSETS: AssetsFetcher
   COPY_MODE?: CopyMode
   MARKET_HUB?: DurableObjectNamespace
+  ADMIN_RESET_KEY?: string
 }
 
 type TraderRow = {
@@ -160,6 +161,9 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request)
+    if (url.pathname === resetPath && !authorizedReset(request, env.ADMIN_RESET_KEY)) {
+      return json({ error: 'Not found' }, 404)
+    }
     const origin = request.headers.get('origin')
     if (!origin || origin === url.origin) return routes.fetch(request, env)
     if (url.protocol !== 'https:' || !aitOrigins.includes(origin)) {
@@ -206,6 +210,18 @@ export default {
 const routes = {
   async fetch(request: Request, env: Env, aitSocket = false): Promise<Response> {
     const url = new URL(request.url)
+
+    if (url.pathname === resetPath) {
+      try {
+        if (!env.MARKET_HUB) return json({ error: 'MarketHub unavailable' }, 503)
+        const hub = env.MARKET_HUB.get(env.MARKET_HUB.idFromName(HUB_INSTANCE_NAME))
+        return await hub.fetch('https://market-hub' + resetPath, {
+          method: 'POST', headers: { 'X-Admin-Reset-Key': request.headers.get('X-Admin-Reset-Key')! }
+        })
+      } catch {
+        return json({ error: 'League unavailable' }, 503)
+      }
+    }
 
     if (url.pathname === '/api/stats' && request.method === 'GET') {
       try {

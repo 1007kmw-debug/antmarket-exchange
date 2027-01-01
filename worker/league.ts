@@ -6,6 +6,16 @@ import { disallowedText } from './accounts.ts'
 import type { D1Database } from './index.ts'
 import { OrderError } from './trading.ts'
 
+export const resetPath = '/api/admin/reset-league'
+
+export function authorizedReset(request: Request, key?: string) {
+  const supplied = request.headers.get('X-Admin-Reset-Key')
+  if (request.method !== 'POST' || !key?.trim() || !supplied || supplied.length !== key.length) return false
+  let mismatch = 0
+  for (let i = 0; i < key.length; i++) mismatch |= supplied.charCodeAt(i) ^ key.charCodeAt(i)
+  return mismatch === 0
+}
+
 export const leagueRoutes = new Set([
   'GET /api/rankings', 'GET /api/contest/current', 'POST /api/contest/join',
   'GET /api/prediction/today', 'POST /api/prediction/vote',
@@ -140,12 +150,23 @@ export class League {
     this.notify = notify
   }
 
-  private async players(user?: string) {
+  clear() {
+    this.state = undefined
+    this.schedule = undefined
+  }
+
+  private async players(user?: string, tradedSince?: number) {
+    // Closed positions persist. A position carried into the window counts even
+    // when there was no new order and its marked return is exactly zero.
+    const filter = user ? 'WHERE u.id=?' : tradedSince == null ? '' : `WHERE EXISTS (
+      SELECT 1 FROM user_positions h WHERE h.user_id=u.id
+        AND (h.status='open' OR h.closed_at>=?)
+    )`
     const query = this.db.prepare(`SELECT u.id,u.public_id AS publicId,u.nickname,w.cash AS asset,
       p.coin_id AS coin,p.side,p.margin_beans AS margin,p.entry_price AS entry,p.leverage
       FROM wallets w JOIN users u ON w.user_id=u.id LEFT JOIN user_positions p
-      ON p.user_id=u.id AND p.status='open' ${user ? 'WHERE u.id=?' : ''}`)
-    const rows = await query.bind(...(user ? [user] : [])).all<PositionRow>()
+      ON p.user_id=u.id AND p.status='open' ${filter}`)
+    const rows = await query.bind(...(user ? [user] : tradedSince == null ? [] : [tradedSince])).all<PositionRow>()
     const players = new Map<string, Player>()
     for (const r of rows.results) {
       if (!players.has(r.id)) players.set(r.id, { id: r.id, publicId: r.publicId,
@@ -271,8 +292,14 @@ export class League {
     // A finished duel always shows its sealed result, even after another KST rollover.
     const baseline = tier || (scope === 'friends' && duel?.final) ? undefined :
       period === 'today' ? s.today : period === 'month' ? s.month : undefined
+    const votingSince = period === 'today' ? s.day : period === 'month' ? s.day.slice(0, 7) + '-01' : ''
     const rows = []
     for (const p of players.values()) {
+      if (scope === 'all' && metric === 'prediction' && !s.votes.has(p.id)) {
+        // results holds the last settled vote, including misses and ties.
+        const last = s.results.get(p.id)
+        if (!last || last.day < votingSince) continue
+      }
       const joined = starts?.get(p.id)
       if (scope !== 'all' && !joined) continue
       const end = scope === 'friends' && duel?.final ? duel.final.get(p.id)! : mark(p, s.hits, now)
@@ -298,8 +325,13 @@ export class League {
     const path = url.pathname
     const q = url.searchParams
     if (path === '/api/rankings') {
-      return this.board(s, await this.players(), user, q.get('scope') ?? 'all', q.get('period') ?? 'today',
-        q.get('metric') ?? 'return', now)
+      const scope = q.get('scope') ?? 'all'
+      const period = q.get('period') ?? 'today'
+      const metric = q.get('metric') ?? 'return'
+      const since = period === 'today' ? s.close - DAY : period === 'month'
+        ? Date.parse(s.day.slice(0, 7) + '-01T00:00:00+09:00') : 0
+      const players = scope === 'all' && metric !== 'prediction' ? await this.players(undefined, since) : await this.players()
+      return this.board(s, players, user, scope, period, metric, now)
     }
     if (path.startsWith('/api/prediction/')) {
       if (path.endsWith('/vote')) {
