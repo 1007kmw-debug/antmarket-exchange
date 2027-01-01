@@ -1,3 +1,4 @@
+import { Metric, pnlTone } from './Records'
 import { useState } from 'react'
 import { formatBean } from '../currency'
 import { formatSignedBean } from '../uiFormat'
@@ -16,6 +17,10 @@ function value(row: Standing, metric: number) {
   return rate(row.returnRate)
 }
 
+function metricTone(row: Standing, metric: number) {
+  return metric < 2 ? pnlTone(row.profit) : ''
+}
+
 function Podium({ rows, metric }: { rows: Standing[]; metric: number }) {
   return <div className="candle-stage">
     {[3, 2, 1].map(place => {
@@ -23,8 +28,8 @@ function Podium({ rows, metric }: { rows: Standing[]; metric: number }) {
       return <div key={place} className={`candle-slot place-${place} ${!row ? 'empty' : row.profit < 0 ? 'bear' : 'bull'}`}>
         <small>{titles[place - 1]}</small>
         <strong>{row?.nickname ?? '도전 대기'}</strong>
-        <b>{row ? value(row, metric) : '—'}</b>
-        {metric !== 0 && <span>{row ? rate(row.returnRate) : '—'}</span>}
+        <b className={row ? metricTone(row, metric) : undefined}>{row ? value(row, metric) : '—'}</b>
+        {metric !== 0 && <span className={pnlTone(row?.profit)}>{row ? rate(row.returnRate) : '—'}</span>}
         <div className="candle-wick"><div><b>{place}</b></div></div>
       </div>
     })}
@@ -50,18 +55,18 @@ export function RankingTab({ league, openDuel }: { league: LeagueUI; openDuel: (
     </div>
     <section className="section-card league-summary">
       <div className="pair"><strong>{['야수 순위', tierLabels[tierIndex] + ' 야수왕 대회', '친구 대결'][scope]}</strong>
-        <span>{board ? board.participants + '명' : '—'}</span>
+        <span className="stat-label">참가 <b>{board ? board.participants + '명' : '—'}</b></span>
       </div>
-      {board ? <p>{board.endsAt ? (now >= board.endsAt ? '마감' : '마감까지 ' + timeLeft(board.endsAt, now))
-        : scope === 2 ? '코드로 친구와 24시간 수익률을 겨뤄요.' : '첫 계좌부터 지금까지의 기록이에요.'}</p>
-        : <p>{result?.failed ? '순위를 다시 불러올게요.' : league.message}</p>}
+      {!board ? <p>{result?.failed ? '순위를 다시 불러올게요.' : league.message}</p>
+        : board.endsAt ? <Metric label="마감까지">{timeLeft(board.endsAt, now)}</Metric>
+        : <p>{scope === 2 ? '코드로 친구와 24시간 수익률을 겨뤄요.' : '첫 계좌부터 지금까지의 기록이에요.'}</p>}
       {scope === 1 && contest && <>
         <div className="contest-prizes">
           {contest.rewards.map((beans, i) => <div key={i}><small>{i + 1}위</small>{formatBean(beans)}</div>)}
         </div>
         <p>참가 후 총자산 수익률로 시상해요. 보너스 콩도 총자산에 포함돼요.</p>
-        {contest.previousRank && <p>지난 대회 {contest.previousRank}위 · 보너스 지급 완료</p>}
-        {contest.stats ? <b>참가 중 · {rate(contest.stats.returnRate)}</b> :
+        {contest.previousRank && <Metric label="지난 대회 · 보너스 지급 완료">{contest.previousRank}위</Metric>}
+        {contest.stats ? <Metric label="참가 중 · 내 수익률" pnl={contest.stats.returnRate}>{rate(contest.stats.returnRate)}</Metric> :
           <button className="amber league-cta" disabled={league.busy || !live}
             onClick={() => league.post('/contest/join', { tier: contest.tier }, tierLabels[tierIndex] + ' 야수왕 대회에 참가했어요.')}>대회 참가하기</button>}
       </>}
@@ -73,13 +78,13 @@ export function RankingTab({ league, openDuel }: { league: LeagueUI; openDuel: (
       <Podium rows={board.rankings} metric={metric}/>
       {board.rankings.slice(3).map(row => <div className="standing-row" key={row.publicId}>
         <span>{row.rank}</span><strong>{row.nickname}{row.self && ' · 나'}</strong>
-        <b>{value(row, metric)}</b>
+        <b className={metricTone(row, metric)}>{value(row, metric)}</b>
       </div>)}
       {!board.participants && <p className="muted-empty">첫 도전자를 기다리고 있어요.</p>}
     </section>}
     <div className="my-standing pair">
-      <strong>{mine ? '내 순위 · ' + mine.rank + '위' : '내 순위'}</strong>
-      <b>{mine ? value(mine, metric) : board ? '참가 전' : '—'}</b>
+      <span className="stat-label">내 순위 {mine && <b>{mine.rank}위</b>}</span>
+      <b className={mine ? metricTone(mine, metric) : undefined}>{mine ? value(mine, metric) : board ? '참가 전' : '—'}</b>
     </div>
   </>
 }

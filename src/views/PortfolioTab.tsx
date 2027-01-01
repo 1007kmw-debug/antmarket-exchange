@@ -1,3 +1,4 @@
+import { Metric, Records, pnlTone } from './Records'
 import { useState, type ComponentProps } from 'react'
 import { AccountLinks } from './LeagueCards'
 import { kstTodayKey } from '../leaderboard'
@@ -56,11 +57,13 @@ export function PortfolioTab({
   const { cashBeans, activeMarginBeans, unrealizedPnl, openPositionCount, winCount, lossCount } = balance
   const today = days.get(kstTodayKey())
   const realized = serverWallet?.realizedPnl ?? m.player.realizedPnl
-  const summary = [
-    openPositionCount ? `보유 포지션 ${openPositionCount}개` : '보유 중인 포지션이 없어요',
-    today == null ? '오늘 기록된 청산이 없어요' : '오늘 기록된 실현 손익 ' + formatSignedBean(today),
-    '누적 실현 손익 ' + formatSignedBean(realized)
-  ]
+  const selectedPnl = segment === 1 ? today : realized
+  const summary = segment === 0
+    ? openPositionCount ? <Metric label="보유 포지션">{openPositionCount}개</Metric> : '보유 중인 포지션이 없어요'
+    : selectedPnl == null ? '오늘 기록된 청산이 없어요'
+    : <Metric label={segment === 1 ? '오늘 기록된 실현 손익' : '누적 실현 손익'} pnl={hidden ? undefined : selectedPnl}>
+        {hidden ? '••••••' : formatSignedBean(selectedPnl)}
+      </Metric>
   const activity = winCount + lossCount + openPositionCount
   const levels = ['입문', '탐색', '추격', '야수']
   const milestones = [0, 3, 10, 30]
@@ -72,7 +75,7 @@ export function PortfolioTab({
       <AccountLinks {...links} account={openAccount} hidden={hidden}/>
       <section className="section-card vault">
         <div className="pair">
-          <strong>{m.player.nickname} · 총자산</strong>
+          <strong>{m.player.nickname} <small className="stat-label">총자산</small></strong>
           <button className="eye" aria-label={hidden ? '자산 표시' : '자산 숨기기'} onClick={() => hide(!hidden)}>
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
               <path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/>
@@ -82,7 +85,7 @@ export function PortfolioTab({
         </div>
         <strong className="balance">{hidden ? '•••••• 콩' : formatBean(equity)}</strong>
         <Segments labels={['포지션', '오늘', '누적']} selected={segment} change={setSegment}/>
-        <div className="summary-line">{hidden && segment ? '••••••' : summary[segment]}</div>
+        <div className="summary-line">{summary}</div>
         <p>실제 돈이 아닌 가상 모의 자산이에요</p>
         <div className="vault-actions">
           <button onClick={openAccount}>초기화/미션</button>
@@ -90,21 +93,23 @@ export function PortfolioTab({
         </div>
       </section>
       <section className="section-card metrics">
-        {[
-          ['보유 콩', formatBean(cashBeans + activeMarginBeans)],
-          ['주문 가능 콩', formatBean(cashBeans)],
-          ['평가 손익', formatSignedBean(unrealizedPnl)],
-          ['수익률', formatSignedPercent(activeMarginBeans ? unrealizedPnl / activeMarginBeans * 100 : 0)]
-        ].map(([name, value]) => <div className="pair" key={name}>
-          <span>{name}</span><b>{hidden ? '••••••' : value}</b>
-        </div>)}
+        <Metric label="보유 콩">{hidden ? '••••••' : formatBean(cashBeans + activeMarginBeans)}</Metric>
+        <Metric label="주문 가능 콩">{hidden ? '••••••' : formatBean(cashBeans)}</Metric>
+        <Metric label="평가 손익" pnl={hidden ? undefined : unrealizedPnl}>
+          {hidden ? '••••••' : formatSignedBean(unrealizedPnl)}
+        </Metric>
+        <Metric label="수익률" pnl={hidden ? undefined : unrealizedPnl}>
+          {hidden ? '••••••' : formatSignedPercent(activeMarginBeans ? unrealizedPnl / activeMarginBeans * 100 : 0)}
+        </Metric>
       </section>
       <section className="section-card">
         <div className="pair"><strong>야수 등급</strong><b className="reward">{levels[level]}</b></div>
         <div className="level-track"><div style={{ width: progress * 100 + '%' }}/></div>
-        <p>보유 {openPositionCount}건 · 승패 기록 {winCount + lossCount}건 · {next
-          ? levels[level + 1] + '까지 ' + (next - activity) + '건'
-          : '최고 등급 달성'}</p>
+        <div className="level-stats">
+          <Metric label="보유">{openPositionCount}건</Metric>
+          <Metric label="승패 기록">{winCount + lossCount}건</Metric>
+          {next ? <Metric label={levels[level + 1] + '까지'}>{next - activity}건</Metric> : <b>최고 등급 달성</b>}
+        </div>
       </section>
       {!hidden && <>
         <ProfitHistory days={days} live={isServerMode}/>
@@ -128,7 +133,6 @@ export function PortfolioTab({
               const liveVal = room.status === 'delisted' ? 0 : calcPositionValue(pos, room.mult)
               const pnl = liveVal - pos.stake
               const pct = (pnl / Math.max(1, pos.stake)) * 100
-              const isProfit = pct >= 0
               return (
                 <button
                   key={coin.id}
@@ -144,17 +148,16 @@ export function PortfolioTab({
                         {pos.side === 'long' ? '롱' : '공매도'} {pos.leverage}배
                       </span>
                     </strong>
-                    <strong className={isProfit ? 'color-up' : 'color-down'}>
+                    <strong className={pnlTone(pnl)}>
                       {formatSignedPercent(pct)} ({formatSignedBean(pnl)})
                     </strong>
                   </div>
                   {coin.delistable && <span className="ultra-warning">초고위험 · 상폐 주의</span>}
                   <div className="open-pos-meta">
-                    <span>평단 {formatPriceBean(pos.avgEntryPrice)} · 진입 {formatBean(pos.stake)}</span>
-                    <span>
-                      수량 {pos.quantity.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}
-                      {pos.liquidationPrice != null ? ` · 청산 ${formatPriceBean(pos.liquidationPrice)}` : ''}
-                    </span>
+                    <Metric label="평단">{formatPriceBean(pos.avgEntryPrice)}</Metric>
+                    <Metric label="진입">{formatBean(pos.stake)}</Metric>
+                    <Metric label="수량">{pos.quantity.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}</Metric>
+                    {pos.liquidationPrice != null && <Metric label="청산">{formatPriceBean(pos.liquidationPrice)}</Metric>}
                   </div>
                 </button>
               )
@@ -163,63 +166,24 @@ export function PortfolioTab({
         </div>
 
         <div className="section-card">
-          <h3>{isServerMode ? '최근 거래 내역' : '최근 청산 내역'}</h3>
-          {isServerMode ? (
-            serverRecentTrades.length === 0 ? (
-              <div className="muted-empty">아직 거래 내역이 없습니다.</div>
-            ) : (
-              serverRecentTrades.slice(0, 20).map(receipt => {
-                const row = receiptToHistoryRow(receipt, id => COIN_BY_ID[id]?.name ?? id)
-                const delta = row.kind === 'exit' ? (row.pnl ?? 0) : row.kind === 'rescue' ? (row.pnl ?? 0) : undefined
-                return (
-                  <div key={row.id} className="log-item tabular">
-                    <div>
-                      <strong>
-                        {row.coinName}
-                        {row.side && row.leverage ? ` (${row.side === 'long' ? '롱' : '공매도'} ${row.leverage}배)` : ''}
-                      </strong>
-                      <div className="log-sub">
-                        {row.statusLabel}
-                        {row.price != null ? ` · ${formatPriceBean(row.price)}` : ''}
-                        {row.kind === 'entry' ? ` · ${formatBean(row.marginBeans)}` : ''}
-                      </div>
-                    </div>
-                    <strong className={delta === undefined ? 'muted-text' : delta >= 0 ? 'color-up' : 'color-down'}>
-                      {delta === undefined ? formatBean(row.marginBeans) : formatSignedBean(delta)}
-                    </strong>
-                  </div>
-                )
-              })
-            )
-          ) : m.player.tradeLog.length === 0 ? (
-            <div className="muted-empty">아직 청산 내역이 없습니다.</div>
-          ) : (
-            m.player.tradeLog.slice(0, 12).map(log => {
-              const base = COIN_BY_ID[log.coinId]?.basePrice ?? 1000
-              return (
-                <div key={log.id} className="log-item tabular">
-                  <div>
-                    <strong>
-                      {log.coinName} ({log.side === 'long' ? '롱' : '공매도'} {log.leverage}배)
-                    </strong>
-                    <div className="log-sub">
-                      {formatPriceBean(base * log.entryMult)} →{' '}
-                      {log.frozenAtHalt
-                        ? `${formatPriceBean(base * log.exitMult)} (거래정지 동결)`
-                        : log.result === 'rug'
-                          ? '상장폐지'
-                          : log.result === 'liq'
-                            ? '강제 청산'
-                            : formatPriceBean(base * log.exitMult)}
-                    </div>
-                  </div>
-                  <strong className={log.pnl >= 0 ? 'color-up' : 'color-down'}>
-                    {formatSignedBean(log.pnl)}
-                  </strong>
-                </div>
-              )
-            })
-          )}
+          <h3>최근 거래 내역</h3>
+          {isServerMode ? <Records items={serverRecentTrades} initial={5} step={5}>{receipt => {
+            const row = receiptToHistoryRow(receipt, id => COIN_BY_ID[id]?.name ?? id)
+            return <TradeRow key={row.id} name={row.kind === 'rescue' ? '기본 계좌' : row.coinName}
+              side={row.side} leverage={row.leverage}
+              event={row.kind === 'rescue' ? '파산 구제' : receipt.type === 'liquidation' ? '강제 청산' : undefined}
+              detail={<>{receipt.type === 'liquidation' ? '청산가' : row.statusLabel}{row.price != null && <b>{formatPriceBean(row.price)}</b>}</>}
+              amount={row.kind === 'entry' ? row.marginBeans : row.pnl ?? 0} entry={row.kind === 'entry'}/>
+          }}</Records> : <Records items={m.player.tradeLog} initial={5} step={5}>{log => {
+            const base = COIN_BY_ID[log.coinId]?.basePrice ?? 1000
+            return <TradeRow key={log.id} name={log.coinName} side={log.side} leverage={log.leverage}
+              event={log.result === 'liq' ? '강제 청산' : undefined} amount={log.pnl}
+              detail={<><b>{formatPriceBean(base * log.entryMult)}</b> →
+                {log.frozenAtHalt ? <><b>{formatPriceBean(base * log.exitMult)}</b> 거래정지 동결</>
+                  : log.result === 'rug' ? '상장폐지' : <b>{formatPriceBean(base * log.exitMult)}</b>}</>}/>
+          }}</Records>}
+          {!(isServerMode ? serverRecentTrades : m.player.tradeLog).length &&
+            <div className="muted-empty">아직 거래 내역이 없습니다.</div>}
         </div>
 
         <section className="section-card">
@@ -229,4 +193,24 @@ export function PortfolioTab({
       </>}
     </>
   )
+}
+
+function TradeRow({ name, side, leverage, event, detail, amount, entry }: {
+  name: string
+  side: 'long' | 'short' | null
+  leverage: number | null
+  event?: '파산 구제' | '강제 청산'
+  detail: React.ReactNode
+  amount: number
+  entry?: boolean
+}) {
+  return <div className="log-item tabular">
+    <div className="log-heading">
+      <strong>{name}</strong>
+      {side && leverage && <span className={'hold-dot ' + side}>{side === 'long' ? '롱' : '숏'} {leverage}배</span>}
+      {event && <span className={event === '파산 구제' ? 'hold-dot rescue' : 'hold-dot forced'}>{event}</span>}
+    </div>
+    <div className="log-sub">{detail}</div>
+    <strong className={entry ? '' : pnlTone(amount)}>{entry ? formatBean(amount) : formatSignedBean(amount)}</strong>
+  </div>
 }

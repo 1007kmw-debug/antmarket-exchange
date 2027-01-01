@@ -74,7 +74,7 @@ function Sentiment({ quotes }: { quotes: Quote[] }) {
     <div className="pair"><strong>야수 심리 지수</strong><b className="reward">{label}</b></div>
     <div className="pair mood-value">
       <b>{score}<small>점</small></b>
-      <span><i className="color-up">상승 {up}</i> · 보합 {count - up - down} · <i className="color-down">하락 {down}</i></span>
+      <span>상승 <strong className="color-up">{up}</strong> · 보합 <strong>{count - up - down}</strong> · 하락 <strong className="color-down">{down}</strong></span>
     </div>
     <div className="mood-track" role="meter" aria-label="야수 심리 지수" aria-valuemin={0} aria-valuemax={100}
       aria-valuenow={score} aria-valuetext={score + '점 ' + label}>

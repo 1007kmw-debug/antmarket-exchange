@@ -1,4 +1,4 @@
-.league-open h3 svg, .prediction .pair svg, .league-summary > b { color: var(--accent); }
+.league-open h3 svg, .prediction .pair svg { color: var(--accent); }
 .league-open > .pair { padding: 11px 0; }
 .league-open > button.pair { padding-bottom: 2px; border-top: 1px solid var(--line-soft); }
 .league-cta, .league-input button, .league-code button {
@@ -16,8 +16,11 @@
 .contest-tracks { margin: 8px 0; }
 .contest-tracks button.pair { width: 100%; padding: 12px 0; gap: 8px; font-size: 13px; }
 .contest-tracks button + button { border-top: 1px solid var(--line-soft); }
-.contest-tracks .pair span { flex: 1; text-align: left; color: var(--muted); font-size: 11px; }
-.contest-tracks .pair strong { color: var(--accent); font-size: 12px; }
+.contest-tracks .pair span { flex: 1; text-align: left; color: var(--muted); font-size: 12px; font-weight: 500; }
+.contest-tracks .pair span b { color: var(--text); font-size: 12px; }
+.contest-tracks .pair strong { color: var(--accent); font-size: 13px; }
+.contest-tracks .pair .color-up { color: var(--up-text); }
+.contest-tracks .pair .color-down { color: var(--down-text); }
 .contest-prizes {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -41,7 +44,7 @@
   background: linear-gradient(110deg, var(--brand-gold-soft), var(--canvas));
   color: var(--accent);
 }
-.streak span { font-weight: 700; }
+.streak .stat-label b { color: var(--accent); }
 .quote-vote { margin: 12px 0; font-size: 12px; color: var(--muted); }
 .quote-vote span { flex: 1; }
 .quote-vote span:last-child { padding-left: 14px; border-left: 1px solid var(--line); }
@@ -63,8 +66,8 @@
 .vote-meter { margin: 16px 0 7px; height: 10px; border-radius: 10px; overflow: hidden; background: #528feb; }
 .vote-meter i { display: block; height: 100%; background: linear-gradient(100deg, #ffb631, #fa625b); }
 .vote-info { font-size: 12px; }
-.vote-info b:first-child { color: var(--up-text); }
-.vote-info b:last-child { color: var(--down-text); }
+.vote-info > b:first-child { color: var(--up-text); }
+.vote-info > b:last-child { color: var(--down-text); }
 .prediction .vote-info + p { margin-top: 10px; }
 .league-input, .league-code { display: flex; gap: 8px; margin-top: 12px; }
 .league-code b, .league-input input {
@@ -103,8 +106,8 @@
   border-radius: 50%;
   background: var(--up);
 }
-.league-summary > p, .league-summary > b { display: block; margin-top: 6px; }
-.league-summary small { font-weight: 700; }
+.league-summary > p, .league-summary > .metric { margin-top: 10px; }
+.league-summary small { font-weight: 500; font-size: 12px; color: var(--muted); }
 .lobby-ranking {
   --standing-bottom: calc(99px + env(safe-area-inset-bottom));
   padding-bottom: calc(var(--standing-bottom) + 92px);
@@ -122,8 +125,7 @@
   border: 1px solid var(--brand-gold-border);
   box-shadow: 0 5px 16px #10182713;
 }
-.my-standing strong { font-size: 14px; }
-.my-standing b { color: var(--accent); }
+.my-standing > b { font-size: 15px; font-weight: 800; }
 .lobby .league-board { padding: 20px 10px; }
 .candle-stage { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; align-items: end; }
 .candle-slot { text-align: center; font-size: 12px; --height: 45px; --bar: #fb6657; }
@@ -146,8 +148,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.candle-slot.bear > b { color: var(--down-text); }
-.candle-slot.bull > b { color: var(--up-text); }
+.candle-slot > b { font-size: 13px; font-weight: 800; }
+.standing-row > span { color: var(--muted); }
+.standing-row > b { font-size: 14px; font-weight: 800; }
 .candle-wick {
   width: 3px;
   height: calc(var(--height) + 34px);

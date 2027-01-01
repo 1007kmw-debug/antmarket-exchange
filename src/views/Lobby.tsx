@@ -1,3 +1,4 @@
+import { Metric } from './Records'
 import { BeanIcon, GuideNavIcon, MissionIcon, SettingsIcon, WaveBoltIcon } from '../Icons'
 import { formatBean, formatCompactBean } from '../currency'
 import type { MissionView } from '../missionSync'
@@ -21,24 +22,24 @@ export function HomeTab({ state, openMissions, equity, count, holdings, openAsse
   return <>
     <section className="section-card vault">
       <button className="pair" onClick={openAssets}>
-        <span>기본 계좌 · 총자산</span><span>자산 보기 ›</span>
+        <span className="stat-label">기본 계좌 · 총자산</span><span>자산 보기 ›</span>
       </button>
       <strong className="balance">{formatBean(equity)}</strong>
-      <p>{holdings ? `보유 포지션 ${holdings}개` : '지금은 쉬고 있는 콩이에요'}</p>
+      {holdings ? <Metric label="보유 포지션">{holdings}개</Metric> : <p>지금은 쉬고 있는 콩이에요</p>}
       <button className="amber pair" onClick={() => trade()}>
-        <span>상장 종목 {count}개 둘러보기</span><span>→</span>
+        <span>상장 종목 <b>{count}개</b> 둘러보기</span><span>→</span>
       </button>
     </section>
     <section className="section-card">
       <button className="pair" onClick={openMissions}>
         <strong>일일 미션</strong><span>상세 보기 ›</span>
       </button>
-      <p>매일 자정에 새로 시작해요 · {state?.completedCount ?? '–'}/4 완료</p>
+      <Metric label="매일 자정에 새로 시작해요">{state?.completedCount ?? '–'}/4 완료</Metric>
       {error && <button className="secondary-btn" onClick={openMissions}>{error} · 다시 확인</button>}
       {!state && !error && <p role="status">미션을 불러오고 있어요</p>}
       {state?.missions.map(m => <div className="quest" key={m.id}>
         <span className="medal"><BeanIcon size={21}/></span>
-        <div><b>{m.title}</b><small>+{formatCompactBean(m.rewardBeans)} · {m.progress}/{m.target}</small></div>
+        <div><b>{m.title}</b><small>+{formatCompactBean(m.rewardBeans)} <span className="stat-label">진행 <b>{m.progress}/{m.target}</b></span></small></div>
         <button className={m.completed && !m.claimed ? 'amber' : ''}
           disabled={m.claimed || (m.completed && !!busy)}
           onClick={() => m.completed ? claim(m.id) : trade(m.id)}>

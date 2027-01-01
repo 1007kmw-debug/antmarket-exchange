@@ -1,3 +1,4 @@
+import { Metric, pnlTone } from './Records'
 import { useState } from 'react'
 import { formatBean, formatPriceBean } from '../currency'
 import type { MarketState } from '../engine'
@@ -90,9 +91,9 @@ function ContestSummary({ league, rank, hidden }: Pick<Links, 'league' | 'rank'>
         rank(1)
       }}>
         <b>{tierLabels[i]}</b>
-        <span>{track.participants}명 · {hidden === undefined ? '1위 ' + formatBean(track.rewards[0])
-          : timeLeft(track.endsAt, league.now)}</span>
-        <strong>{!track.stats ? '참가하기' : hidden === false ? rate(track.stats.returnRate) : '참가 중'} ›</strong>
+        <span><b>{track.participants}명</b> · {hidden === undefined
+          ? <>1위 <b>{formatBean(track.rewards[0])}</b></> : <b>{timeLeft(track.endsAt, league.now)}</b>}</span>
+        <strong className={hidden === false ? pnlTone(track.stats?.returnRate) : ''}>{!track.stats ? '참가하기' : hidden === false ? rate(track.stats.returnRate) : '참가 중'} ›</strong>
       </button>
     })}
   </div>
@@ -119,10 +120,12 @@ export function AccountLinks({ league, rank, openDuel, account, hidden }: Links 
       <ContestSummary league={league} rank={rank} hidden={hidden}/>
     </section>}
     {chip === 2 && <section className="section-card league-summary">
-      <div className="pair"><strong>{heading}</strong>{end && <small>{timeLeft(end, now)}</small>}</div>
+      <div className="pair"><strong>{heading}</strong>{end && <b>{timeLeft(end, now)}</b>}</div>
       {stats && hidden ? <p>자산을 숨겼어요.</p> : stats ? <>
-        <b className={stats.profit < 0 ? 'color-down' : 'color-up'}>{rate(stats.returnRate)} · {formatSignedBean(stats.profit)}</b>
-        <p>시작 {formatBean(stats.startAsset)} → {formatBean(stats.asset)}</p>
+        <Metric label="수익률" pnl={stats.profit}>{rate(stats.returnRate)}</Metric>
+        <Metric label="손익" pnl={stats.profit}>{formatSignedBean(stats.profit)}</Metric>
+        <Metric label="시작 자산">{formatBean(stats.startAsset)}</Metric>
+        <Metric label="현재 자산">{formatBean(stats.asset)}</Metric>
       </> : <p>{!duel ? league.message : '기본 계좌의 총자산으로 참여해요.'}</p>}
       <button className="league-cta amber" onClick={() => !stats ? openDuel() : rank(chip)}>
         {stats ? '순위 보기' : '친구와 대결하기'}
@@ -151,7 +154,10 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
         <strong><WaveBoltIcon size={18}/>오늘의 방향 예측</strong><span>{folded ? '펼치기' : '접기'}</span>
       </button>
       {!folded && (prediction ? <>
-        <div className="pair streak"><b>{prediction.streak ? prediction.streak + '일 연속 적중' : '첫 적중 도전'}</b><span>적중 시 +{formatBean(prediction.reward)}</span></div>
+        <div className="pair streak">
+          <span className="stat-label">{prediction.streak ? <><b>{prediction.streak}일</b> 연속 적중</> : '첫 적중 도전'}</span>
+          <span className="stat-label">적중 시 <b>+{formatBean(prediction.reward)}</b></span>
+        </div>
         <div className="pair"><strong>{prediction.name}</strong><b>{timeLeft(prediction.endsAt, now)}</b></div>
         <div className="pair quote-vote">
           <span>기준가<b>{formatPriceBean(prediction.reference)}</b></span>
@@ -168,11 +174,11 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
         </div>
         <div className="vote-meter"><i style={{ width: prediction.longPct + '%' }}/></div>
         <div className="pair vote-info">
-          <b>{prediction.longPct}%</b><span>{prediction.participants}명 참여</span><b>{prediction.shortPct}%</b>
+          <b>{prediction.longPct}%</b><span className="stat-label">참여 <b>{prediction.participants}명</b></span><b>{prediction.shortPct}%</b>
         </div>
         {prediction.previous && <p>{prediction.previous.day} · {prediction.previous.direction === 'flat' ? '보합' :
           prediction.previous.direction === 'long' ? '상승' : '하락'} · {prediction.previous.bonus
-            ? '+' + formatBean(prediction.previous.bonus) + ' 지급' : '다음 적중에 도전하세요'}</p>}
+            ? <><b className="reward">+{formatBean(prediction.previous.bonus)}</b> 지급</> : '다음 적중에 도전하세요'}</p>}
       </> : <p>{result?.failed ? '예측 기록을 다시 불러올게요.' : league.message}</p>)}
     </section>
   </>

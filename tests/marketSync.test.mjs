@@ -151,6 +151,7 @@ test('applyMarketSnapshot and applyRoomSnapshot sync coins, graveyard, and candl
   assert.equal(market.hanRiverQueue, 44)
   assert.equal(market.graveyard.length, 1)
   assert.equal(market.graveyard[0].coinId, 'mint')
+  assert.equal(market.graveyard[0].delistedAtMs, serverNow - 5000)
 
   const chats = applyRoomSnapshot(
     market,
@@ -290,6 +291,7 @@ test('applyRoomDelisted settles long+SL defense, long loss, and frozen short pay
   assert.equal(mDef.player.positions.mon, undefined)
   assert.equal(mDef.rooms.mon.settlement.receipt.defensePrice, 900 * 0.97)
   assert.equal(mDef.graveyard.length, 1)
+  assert.equal(mDef.graveyard[0].delistedAtMs, serverNow)
 
   // Long without SL -> full loss
   const mLong = createMarket('테스터')

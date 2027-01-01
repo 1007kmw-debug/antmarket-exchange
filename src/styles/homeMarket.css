@@ -77,7 +77,8 @@
 .mood-value { margin: 6px 0 12px; }
 .mood-value b { font-size: 30px; letter-spacing: -.04em; }
 .mood-value small { font-size: 14px; margin-left: 3px; }
-.mood-value i { font-style: normal; }
+.mood-value span { font-size: 12px; font-weight: 500; }
+.mood-value strong { font-size: 13px; font-weight: 800; }
 .mood-track {
   margin: 0 6px;
   position: relative;

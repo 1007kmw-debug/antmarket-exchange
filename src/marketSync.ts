@@ -216,12 +216,15 @@ function toLiquidation(
   }
 }
 
+// Keep the server clock for display alongside the simulation time used by the engine.
+type TimedDelisting = Delisting & { delistedAtMs: number }
+
 function toGraveyardItem(
   dto: PublicGraveyardItemDto,
   nowSec: number,
   serverTimeMs: number,
   existing?: Delisting | null
-): Delisting {
+): TimedDelisting {
   const topExits: ExitRank[] = dto.topExits.map(ex => ({
     name: ex.name,
     pnl: ex.pnl,
@@ -235,6 +238,7 @@ function toGraveyardItem(
     peakPrice: dto.peakPrice,
     lastTradingPrice: dto.lastTradingPrice,
     survivalSec: dto.survivalSec,
+    delistedAtMs: dto.delistedAt,
     delistedAt: toLocalSec(dto.delistedAt, nowSec, serverTimeMs),
     topExits: existing?.topExits?.some(e => e.isPlayer) ? existing.topExits : topExits,
     mostTrapped: dto.mostTrapped,
@@ -849,7 +853,7 @@ export function applyRoomDelisted(
         }
       : null
 
-  const baseGrave: Delisting = payload.graveyardItem
+  const baseGrave: TimedDelisting = payload.graveyardItem
     ? toGraveyardItem(payload.graveyardItem, market.nowSec, serverTimeMs)
     : {
         coinId: payload.coinId,
@@ -859,6 +863,7 @@ export function applyRoomDelisted(
         peakPrice,
         lastTradingPrice,
         survivalSec,
+        delistedAtMs: payload.delistedAt,
         delistedAt: delistedAtSec,
         topExits: [],
         mostTrapped: null,

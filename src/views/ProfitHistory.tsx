@@ -1,3 +1,4 @@
+import { Metric } from './Records'
 import { useState } from 'react'
 import { kstTodayKey } from '../leaderboard'
 import { formatSignedBean } from '../uiFormat'
@@ -30,6 +31,7 @@ export function ProfitHistory({ days, live }: { days: Map<string, number>, live:
   const dates = Array.from({ length }, (_, i) => month + '-' + String(i + 1).padStart(2, '0'))
   const entries = dates.filter(d => days.has(d))
   const values = entries.map(d => days.get(d)!)
+  const total = values.reduce((a, b) => a + b, 0)
   const max = Math.max(1, ...values.map(Math.abs))
   const points = entries.map((d, i) => ({
     date: d, x: 8 + (Number(d.slice(-2)) - 1) * 284 / (length - 1), y: 60 - values[i] / max * 50
@@ -69,9 +71,9 @@ export function ProfitHistory({ days, live }: { days: Map<string, number>, live:
       </svg>
       <div className="pair"><small>1일</small><small>0콩 기준</small><small>{length}일</small></div>
     </>}
-    {focus ? <div className="pair subtotal">
-      <span>{Number(focus.slice(-2))}일 {formatSignedBean(days.get(focus)!)}</span>
-      <b>월 합계 {formatSignedBean(values.reduce((a,b) => a+b, 0))}</b>
+    {focus ? <div className="subtotal">
+      <Metric label={Number(focus.slice(-2)) + '일 손익'} pnl={days.get(focus)}>{formatSignedBean(days.get(focus)!)}</Metric>
+      <Metric label="월 합계" pnl={total}>{formatSignedBean(total)}</Metric>
     </div> : <p className="muted-empty">이달에 기록된 청산 손익이 없어요.</p>}
     <p>{live ? '최근 거래 내역' : '이번 실행 중 기록한 청산'} 기준 · 한국 시간</p>
   </section>
