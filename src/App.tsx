@@ -1,3 +1,4 @@
+import { isAit, subscribeBack } from './aitBridge'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { COIN_BY_ID } from './coins'
 import { COPY, DEFAULT_COPY_MODE } from './copy'
@@ -192,11 +193,15 @@ function loadNavGlassTransparency(): number {
   }
 }
 
+function stopHaptic() {
+  try { navigator.vibrate?.(0) } catch {}
+}
+
 function triggerHaptic(
   kind: 'tap' | 'order' | 'profit' | 'bigProfit' | 'loss' | 'alert',
   muted = false
 ) {
-  if (muted) return
+  if (muted || document.hidden) return
   try {
     if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
       return
@@ -278,7 +283,7 @@ function wsErrorMessage(err: WsErrorPayload): string {
 export function App() {
   const initialNick = useMemo(() => sanitizeNickname(loadStorage(NICK_KEY), '익명개미'), [])
   const initialTheme: ChartTheme = useMemo(
-    () => (loadStorage(THEME_KEY) === 'light' ? 'light' : 'dark'),
+    () => ((loadStorage(THEME_KEY) || (isAit ? 'light' : 'dark')) === 'light' ? 'light' : 'dark'),
     []
   )
   const initialFavs = useMemo(() => loadFavorites(), [])
@@ -1408,6 +1413,8 @@ export function App() {
     window.addEventListener('blur', onBlur)
 
     const onVisibility = () => {
+      audio.setBackground(document.hidden)
+      if (document.hidden) stopHaptic()
       cancelAnimationFrame(frame)
       window.clearTimeout(timer)
       playback.reset()
@@ -2116,6 +2123,30 @@ export function App() {
   const displayedPrice = selectedRoom && wsMode === 'live'
     ? playback.sample(selectedRoom, performance.now())?.price : undefined
 
+  const back = useRef<() => boolean>(() => false)
+  back.current = () => {
+    if (rescueOpen && isBankruptNow) closeRescueModal()
+    else if (liquidationDetail) setLiquidationDetail(null)
+    else if (blockListOpen) setBlockListOpen(false)
+    else if (chatActionTarget) setChatActionTarget(null)
+    else if (missionSheetOpen) setMissionSheetOpen(false)
+    else if (switcherSheetOpen) setSwitcherSheetOpen(false)
+    else if (orderSheetOpen) setOrderSheetOpen(false)
+    else if (manageSheetOpen) setManageSheetOpen(false)
+    else if (entrySheetOpen) setEntrySheetOpen(false)
+    else if (settingsOpen) setSettingsOpen(false)
+    else if (liquidationNotice) {
+      liquidationNoticeRef.current = null
+      setLiquidationNotice(null)
+    } else if (selectedCoinId) {
+      clearSurvivalBanner()
+      lastHeroPriceRef.current = null
+      setSelectedCoinId(null)
+    } else return false
+    return true
+  }
+  useEffect(() => subscribeBack(() => back.current()), [])
+
   const glassRatio = navGlassTransparency / 100
   const shellStyle = {
     '--glass-alpha': (0.90 - glassRatio * 0.78).toFixed(3),
@@ -2128,7 +2159,7 @@ export function App() {
       {/* Unified Slim Top Header */}
       <header className="top-header">
         <div className="brand-group">
-          {selectedCoin && (
+          {!isAit && selectedCoin && (
             <button
               type="button"
               className="icon-btn back-btn"
@@ -2143,12 +2174,12 @@ export function App() {
               <BackChevronIcon size={17} />
             </button>
           )}
-          <div className="brand">
+          {!isAit && <div className="brand">
             <span className="brand-logo">
               <AntLogoIcon size={20} />
             </span>
             <span>{COPY.brandName}</span>
-          </div>
+          </div>}
           <span
             className={`conn-pill ${connState}`}
             title={
@@ -2224,6 +2255,7 @@ export function App() {
                   const next = !muted
                   mutedRef.current = next
                   audioRef.current.setMuted(next)
+                  if (next) stopHaptic()
                   if (!next) audioRef.current.unlock()
                   setMuted(next)
                 }}
@@ -2777,7 +2809,7 @@ export function App() {
       )}
 
       {/* Fixed bottom disclaimer (padding/height preserved) */}
-      <footer className="disclaimer-bar">{COPY.disclaimer}</footer>
+      <footer className="disclaimer-bar">{isAit ? '실제 금융 거래나 현금 환전이 없는 가상 시뮬레이션입니다.' : COPY.disclaimer}</footer>
 
       {/* Entry Bottom Sheet (미보유 '진입하기' 클릭) */}
       {entrySheetOpen && selectedCoin && selectedRoom && !isSelectedDelisted && !selectedPos && (

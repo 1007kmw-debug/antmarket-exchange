@@ -155,11 +155,12 @@ export function createFixture(t, options = {}) {
     return { ...data, internalId: row.id, cookie }
   }
 
-  const connectWs = async (user) => {
-    const res = await sendApi('ws', 'GET', user.cookie, undefined, { upgrade: 'websocket' })
+  const connectWs = async (user, headers = {}) => {
+    const res = await sendApi('ws', 'GET', user.cookie, undefined, { upgrade: 'websocket', ...headers })
     assert.equal(res.status, 101)
     const handle = lastCreatedServer
     return {
+      protocol: res.headers.get("sec-websocket-protocol"),
       ws: handle.ws,
       sent: handle.sent,
       drain: () => handle.drain(),

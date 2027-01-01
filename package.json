@@ -9,11 +9,13 @@
     "db:migrate:remote": "wrangler d1 migrations apply antmarket-db --remote",
     "deploy": "npm run build && wrangler deploy",
     "build": "vite build",
+    "build:ait": "vite build --mode ait --outDir dist-ait && ait build",
     "preview": "vite preview",
     "simulate:dynamics": "node tests/simulateDynamics.mjs 512",
-    "test": "node --test tests/engine.test.mjs tests/worker.test.mjs tests/marketHub.test.mjs tests/marketSync.test.mjs tests/trading.test.mjs tests/tradingAdapter.test.mjs tests/marketDynamics.test.mjs tests/alertFeed.test.mjs tests/liquidationPopup.test.mjs tests/marketSummary.test.mjs tests/missions.test.mjs tests/missionSync.test.mjs"
+    "test": "node --test tests/ait.test.mjs tests/engine.test.mjs tests/worker.test.mjs tests/marketHub.test.mjs tests/marketSync.test.mjs tests/trading.test.mjs tests/tradingAdapter.test.mjs tests/marketDynamics.test.mjs tests/alertFeed.test.mjs tests/liquidationPopup.test.mjs tests/marketSummary.test.mjs tests/missions.test.mjs tests/missionSync.test.mjs"
   },
   "dependencies": {
+    "@apps-in-toss/web-framework": "^3.13.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1"
   },

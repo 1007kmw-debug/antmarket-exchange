@@ -4,7 +4,18 @@ export class MarketAudio {
   private noise?: AudioBuffer
   muted = false
 
+  private background = false
+
+  setBackground(hidden: boolean) {
+    this.background = hidden
+    if (!this.ctx) return
+    this.out.gain.value = hidden || this.muted ? 0 : 0.65
+    const change = hidden ? this.ctx.suspend() : this.ctx.resume()
+    void change.catch(() => {})
+  }
+
   unlock() {
+    if (this.background) return
     if (!this.ctx && typeof window !== 'undefined') {
       const Ctor =
         window.AudioContext ||
@@ -26,12 +37,12 @@ export class MarketAudio {
 
   setMuted(muted: boolean) {
     this.muted = muted
-    if (this.ctx) this.out.gain.value = muted ? 0 : 0.65
+    if (this.ctx) this.out.gain.value = muted || this.background ? 0 : 0.65
   }
 
   order(side: 'long' | 'short') {
     const c = this.ctx
-    if (!c || this.muted) return
+    if (!c || this.background || this.muted) return
     const t = c.currentTime
     const freqs = side === 'long' ? [523.25, 659.25] : [440, 349.23]
     freqs.forEach((f, i) => {
@@ -50,7 +61,7 @@ export class MarketAudio {
 
   profit(big = false) {
     const c = this.ctx
-    if (!c || this.muted) return
+    if (!c || this.background || this.muted) return
     const t = c.currentTime
     const notes = big ? [523.25, 659.25, 783.99, 1046.5] : [587.33, 880]
     notes.forEach((f, i) => {
@@ -70,7 +81,7 @@ export class MarketAudio {
 
   loss() {
     const c = this.ctx
-    if (!c || this.muted) return
+    if (!c || this.background || this.muted) return
     const t = c.currentTime
     const o = c.createOscillator()
     const g = c.createGain()
@@ -90,7 +101,7 @@ export class MarketAudio {
 
   milestone(mult: number) {
     const c = this.ctx
-    if (!c || this.muted) return
+    if (!c || this.background || this.muted) return
     const t = c.currentTime
     const base = Math.min(1200, 440 + mult * 24)
     const o = c.createOscillator()
@@ -108,7 +119,7 @@ export class MarketAudio {
 
   shill(paid = false) {
     const c = this.ctx
-    if (!c || this.muted) return
+    if (!c || this.background || this.muted) return
     const t = c.currentTime
     const o = c.createOscillator()
     const g = c.createGain()
@@ -125,7 +136,7 @@ export class MarketAudio {
 
   betrayal() {
     const c = this.ctx
-    if (!c || this.muted) return
+    if (!c || this.background || this.muted) return
     const t = c.currentTime
     const notes: [number, number][] = [
       [740, 0],
@@ -149,7 +160,7 @@ export class MarketAudio {
 
   squeeze() {
     const c = this.ctx
-    if (!c || this.muted) return
+    if (!c || this.background || this.muted) return
     const t = c.currentTime
     const o = c.createOscillator()
     const g = c.createGain()
@@ -170,7 +181,7 @@ export class MarketAudio {
 
   longFlush() {
     const c = this.ctx
-    if (!c || this.muted) return
+    if (!c || this.background || this.muted) return
     const t = c.currentTime
     const o = c.createOscillator()
     const g = c.createGain()
@@ -191,7 +202,7 @@ export class MarketAudio {
 
   liquidation() {
     const c = this.ctx
-    if (!c || this.muted) return
+    if (!c || this.background || this.muted) return
     const t = c.currentTime
     const o = c.createOscillator()
     const g = c.createGain()
@@ -222,7 +233,7 @@ export class MarketAudio {
 
   dangerPing() {
     const c = this.ctx
-    if (!c || this.muted) return
+    if (!c || this.background || this.muted) return
     const t = c.currentTime
     ;[880, 1174.66].forEach((freq, i) => {
       const at = t + i * 0.075
@@ -241,7 +252,7 @@ export class MarketAudio {
 
   nearMissSurvive() {
     const c = this.ctx
-    if (!c || this.muted) return
+    if (!c || this.background || this.muted) return
     const t = c.currentTime
     ;[523.25, 659.25, 987.77].forEach((freq, i) => {
       const at = t + i * 0.05
@@ -260,7 +271,7 @@ export class MarketAudio {
 
   botLiqPop() {
     const c = this.ctx
-    if (!c || this.muted) return
+    if (!c || this.background || this.muted) return
     const t = c.currentTime
     const o = c.createOscillator()
     const g = c.createGain()
@@ -277,7 +288,7 @@ export class MarketAudio {
 
   rugpull() {
     const c = this.ctx
-    if (!c || this.muted) return
+    if (!c || this.background || this.muted) return
     const t = c.currentTime
     const sub = c.createOscillator()
     const sg = c.createGain()
@@ -308,7 +319,7 @@ export class MarketAudio {
 
   rescueTap() {
     const c = this.ctx
-    if (!c || this.muted) return
+    if (!c || this.background || this.muted) return
     const t = c.currentTime
     const o = c.createOscillator()
     const g = c.createGain()

@@ -1,3 +1,4 @@
+import { aitOrigins } from '../src/aitConfig.ts'
 import {
   kstTodayKey,
   validateTraderPayload,
@@ -151,12 +152,59 @@ async function queryStats(db: D1Database, dayKey: string): Promise<LeaderboardSt
   }
 }
 
+const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
+const allowedHeaders = ['accept', 'authorization', 'content-type']
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
-    if (!url.pathname.startsWith('/api/')) {
-      return env.ASSETS.fetch(request)
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request)
+    const origin = request.headers.get('origin')
+    if (!origin || origin === url.origin) return routes.fetch(request, env)
+    if (url.protocol !== 'https:' || !aitOrigins.includes(origin)) {
+      return json({ error: 'Invalid origin' }, 403)
     }
+
+    // Only explicit credentials from the mini-app may be used across origins.
+    const headers = new Headers(request.headers)
+    headers.delete('cookie')
+    const cors = new Headers({
+      'Access-Control-Allow-Origin': origin,
+      'Vary': 'Origin',
+      'Cache-Control': 'no-store'
+    })
+    if (request.method === 'OPTIONS') {
+      const requested = headers.get('access-control-request-headers')
+      if (!methods.includes(headers.get('access-control-request-method') ?? '') ||
+          requested?.split(',').some(h => !allowedHeaders.includes(h.trim().toLowerCase()))) {
+        return json({ error: 'Invalid preflight' }, 403)
+      }
+      cors.set('Access-Control-Allow-Methods', methods.join(', '))
+      cors.set('Access-Control-Allow-Headers', allowedHeaders.join(', '))
+      return new Response(null, { status: 204, headers: cors })
+    }
+
+    // Browsers cannot set Authorization on a WebSocket. Consume the second
+    // protocol here, never forward it to the hub or echo it to the client.
+    const socket = url.pathname === '/api/ws' && headers.get('upgrade')?.toLowerCase() === 'websocket'
+    if (socket) {
+      const match = /^antmarket,\s*session\.([a-f0-9]{64})$/.exec(headers.get('sec-websocket-protocol') ?? '')
+      if (!match) return json({ error: 'Session required' }, 401)
+      headers.delete('sec-websocket-protocol')
+      headers.set('authorization', 'Bearer ' + match[1])
+    }
+    const res = await routes.fetch(new Request(request, { headers }), env, socket)
+    if (socket && res.status === 101) return res
+    const response = new Response(res.body, res)
+    response.headers.delete('set-cookie')
+    cors.forEach((value, key) => response.headers.set(key, value))
+    return response
+  }
+}
+
+const routes = {
+  async fetch(request: Request, env: Env, aitSocket = false): Promise<Response> {
+    const url = new URL(request.url)
 
     if (url.pathname === '/api/stats' && request.method === 'GET') {
       try {
@@ -228,8 +276,6 @@ export default {
     }
 
     if (url.pathname === '/api/ws' && request.method === 'GET') {
-      const origin = request.headers.get('origin')
-      if (origin && origin !== url.origin) return json({ error: 'Invalid origin' }, 403)
       const user = await authenticateRequest(request, env.DB)
       if (!user) return json({ error: 'Session required' }, 401)
       if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
@@ -239,6 +285,7 @@ export default {
       const hub = env.MARKET_HUB.get(env.MARKET_HUB.idFromName(HUB_INSTANCE_NAME))
       const headers = new Headers()
       headers.set('upgrade', 'websocket')
+      if (aitSocket) headers.set('sec-websocket-protocol', 'antmarket')
       headers.set('x-antmarket-user-id', user.id)
       headers.set('x-antmarket-public-id', user.publicId)
       headers.set('x-antmarket-nickname', encodeURIComponent(user.nickname))
@@ -262,8 +309,6 @@ export default {
     }
 
     if (request.method !== 'GET') {
-      const origin = request.headers.get('origin')
-      if (origin && origin !== url.origin) return json({ error: 'Invalid origin' }, 403)
       if (!checkRateLimit(request, 'account')) return json({ error: 'Too many requests' }, 429)
     }
 

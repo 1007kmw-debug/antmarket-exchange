@@ -711,7 +711,11 @@ export class MarketHub {
         })
       )
 
-      return this.createUpgradeResponse(client)
+      const response = this.createUpgradeResponse(client)
+      if (request.headers.get('sec-websocket-protocol') === 'antmarket') {
+        response.headers.set('sec-websocket-protocol', 'antmarket')
+      }
+      return response
     }
 
     return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 })

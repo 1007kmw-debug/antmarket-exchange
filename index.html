@@ -13,7 +13,7 @@
     <script>
       (function () {
         try {
-          var t = localStorage.getItem('rugpull.theme') === 'light' ? 'light' : 'dark';
+          var t = (localStorage.getItem('rugpull.theme') || ('%MODE%' === 'ait' ? 'light' : 'dark')) === 'light' ? 'light' : 'dark';
           document.documentElement.setAttribute('data-theme', t);
           document.documentElement.setAttribute('data-copy-mode', 'toss');
           var m = document.querySelector('meta[name="theme-color"]');

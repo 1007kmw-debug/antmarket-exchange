@@ -1,3 +1,4 @@
+import { apiBase, authHeaders, marketSocket, rememberSession, restoreSession, wsBase } from './aitBridge.ts'
 import {
   kstTodayKey,
   summarizeTraders,
@@ -132,7 +133,7 @@ export function fetchLeaderboard(mode: 'server'): Promise<LeaderboardResponse>
 export async function fetchLeaderboard(mode?: 'server'): Promise<LeaderboardStats | LeaderboardResponse> {
   if (mode === 'server') return requestApi<LeaderboardResponse>('/leaderboard')
   try {
-    const res = await fetch('/api/stats', { headers: { accept: 'application/json' } })
+    const res = await fetch(apiBase + '/api/stats', { headers: { accept: 'application/json' } })
     const ct = (res.headers.get('content-type') || '').toLowerCase()
     if (res.ok && ct.includes('application/json')) {
       const data = (await res.json()) as LeaderboardStats
@@ -147,7 +148,7 @@ export async function fetchLeaderboard(mode?: 'server'): Promise<LeaderboardStat
 
 export async function syncTraderScore(payload: SubmitTraderRequest): Promise<SubmitTraderResponse> {
   try {
-    const res = await fetch('/api/score', {
+    const res = await fetch(apiBase + '/api/score', {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify(payload)
@@ -208,10 +209,10 @@ export class ApiError extends Error {
 }
 
 async function requestApi<T>(path: string, method = 'GET', data?: object): Promise<T> {
-  const response = await fetch('/api' + path, {
+  const response = await fetch(apiBase + '/api' + path, {
     method,
     credentials: 'same-origin',
-    headers: { accept: 'application/json', ...(data ? { 'content-type': 'application/json' } : {}) },
+    headers: { ...authHeaders(), accept: 'application/json', ...(data ? { 'content-type': 'application/json' } : {}) },
     body: data ? JSON.stringify(data) : undefined
   })
   const result = await response.json().catch(() => null)
@@ -235,9 +236,15 @@ export const updatePositionTpSl = (coinId: string, patch: TpSlPatch) =>
   requestApi<PortfolioUpdatePayload>('/positions/' + encodeURIComponent(coinId) + '/tpsl', 'PATCH', patch)
 export const requestWalletRescue = (idempotencyKey?: string) =>
   requestApi<PortfolioUpdatePayload>('/wallet/rescue', 'POST', { idempotencyKey })
-export const createGuestSession = (guestId?: string) =>
-  requestApi<GuestSession>('/session/guest', 'POST', { guestId })
-export const fetchMe = () => requestApi<Account>('/me')
+export async function createGuestSession(guestId?: string) {
+  const session = await requestApi<GuestSession>('/session/guest', 'POST', { guestId })
+  await rememberSession(session.sessionToken)
+  return session
+}
+export async function fetchMe() {
+  await restoreSession()
+  return requestApi<Account>('/me')
+}
 export const updateProfile = (nickname: string) =>
   requestApi<Account>('/me/profile', 'PATCH', { nickname })
 export const fetchBlocks = () => requestApi<{ blocks: PublicUser[] }>('/me/blocks')
@@ -270,6 +277,7 @@ export type MarketSocketClient = {
 }
 
 function defaultWsUrl(): string {
+  if (wsBase) return wsBase + '/api/ws'
   const proto = typeof location !== 'undefined' && location.protocol === 'https:' ? 'wss:' : 'ws:'
   const host = typeof location !== 'undefined' ? location.host : 'localhost'
   return `${proto}//${host}/api/ws`
@@ -294,7 +302,7 @@ export function connectMarketSocket(options: MarketSocketOptions = {}): MarketSo
 
   const open = () => {
     if (closedManually) return
-    const socket = new WebSocket(targetUrl)
+    const socket = marketSocket(targetUrl)
     ws = socket
 
     socket.addEventListener('open', () => {
