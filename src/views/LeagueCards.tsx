@@ -4,7 +4,7 @@ import { formatBean, formatCompactBean, formatPriceBean } from '../currency'
 import type { MarketState } from '../engine'
 import { TrophyNavIcon, WaveBoltIcon } from '../Icons'
 import { tierLabels, tiers, rate, timeLeft, useLeagueRead, type LeagueUI, type Prediction, type Referral } from '../leagueApi'
-import { BottomSheet } from '../sheets/BottomSheet'
+import { BottomSheet, ModalHeader } from '../sheets/BottomSheet'
 import { formatSignedBean } from '../uiFormat'
 import { Segments } from './Lobby'
 
@@ -64,22 +64,118 @@ export function InviteCards({ league }: Props) {
 
 export function DuelSheet({ league, close, ranks }: Props & { close: () => void; ranks: () => void }) {
   const [mode, change] = useState(0)
+  const [joinCode, setJoinCode] = useState('')
   const { duel, now } = league
   const open = duel && duel.status !== 'none' && duel.status !== 'finished'
+  const copyCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code)
+      league.toast('코드를 복사했어요.')
+    } catch { league.toast('코드를 길게 눌러 복사해 주세요.') }
+  }
+  const subtitle = !duel
+    ? '대결 정보를 불러오는 중이에요'
+    : open
+      ? duel.status === 'waiting'
+        ? '코드를 친구에게 공유하면 대결이 시작돼요'
+        : '24시간 수익률 대결이 진행 중이에요'
+      : '두 야수가 모인 시점의 총자산으로 겨뤄요'
   return <BottomSheet className="duel-sheet" label="친구와 대결하기" onClose={close}>
-    <div className="order-sheet-head"><strong>친구와 대결하기</strong>
-      <button className="order-close-btn" onClick={close}>닫기</button></div>
-    {!duel ? <p>{league.message}</p> : open ? <>
-      <p>{duel.status === 'waiting' ? '이 코드를 친구에게 알려 주세요. 친구가 입장하면 시작해요.' : '수익률 대결 진행 중'}</p>
-      <CodeBox code={duel.code} league={league}/>
-      <p>{duel.status === 'waiting' ? '코드 만료까지' : '대결 종료까지'} {timeLeft(duel.endsAt, now)}</p>
-      <button className="league-cta amber" onClick={ranks}>대결 순위 보기</button>
+    <ModalHeader title="친구와 대결하기" subtitle={subtitle} onClose={close} />
+    {!duel ? (
+      <div className="modal-cta-stack">
+        <button type="button" className="modal-primary-btn" onClick={close}>확인</button>
+      </div>
+    ) : open ? <>
+      <div className="modal-summary-list">
+        <div className="modal-kv-row">
+          <span className="modal-kv-label">대결 코드</span>
+          <span className="modal-kv-val">
+            <span>{duel.code}</span>
+            <button type="button" className="modal-inline-copy" onClick={() => void copyCode(duel.code)}>복사</button>
+          </span>
+        </div>
+        <div className="modal-kv-row">
+          <span className="modal-kv-label">상태</span>
+          <span className="modal-kv-val">
+            <span className={`modal-tint-badge ${duel.status === 'waiting' ? 'gold' : 'muted'}`}>
+              {duel.status === 'waiting' ? '대기 중' : '진행 중'}
+            </span>
+          </span>
+        </div>
+        <div className="modal-kv-row">
+          <span className="modal-kv-label">{duel.status === 'waiting' ? '코드 만료까지' : '대결 종료까지'}</span>
+          <span className="modal-kv-val">{timeLeft(duel.endsAt, now)}</span>
+        </div>
+      </div>
+      <div className="modal-cta-stack">
+        <button type="button" className="modal-primary-btn" onClick={ranks}>대결 순위 보기</button>
+        <div className="modal-text-links">
+          <button type="button" className="modal-text-link" onClick={close}>닫기</button>
+        </div>
+      </div>
     </> : <>
       <Segments labels={['코드 입장', '만들기']} selected={mode} change={change}/>
-      <p>두 야수가 모인 시점의 총자산으로 24시간 수익률을 겨뤄요. 대결 코드는 하루 동안 유효해요.</p>
-      {mode ? <button className="league-cta amber" disabled={league.busy || !league.live}
-        onClick={() => league.post('/duel/create', {}, '대결 코드를 만들었어요.')}>대결 만들기</button>
-        : <CodeInput duel league={league} done={ranks}/>}
+      {mode ? (
+        <>
+          <div className="modal-summary-list">
+            <div className="modal-kv-row">
+              <span className="modal-kv-label">대결 시간</span>
+              <span className="modal-kv-val">24시간</span>
+            </div>
+            <div className="modal-kv-row">
+              <span className="modal-kv-label">기준 자산</span>
+              <span className="modal-kv-val">입장 시점 총자산</span>
+            </div>
+            <div className="modal-kv-row">
+              <span className="modal-kv-label">코드 유효 시간</span>
+              <span className="modal-kv-val">24시간</span>
+            </div>
+          </div>
+          <div className="modal-cta-stack">
+            <button
+              type="button"
+              className="modal-primary-btn"
+              disabled={league.busy || !league.live}
+              onClick={() => league.post('/duel/create', {}, '대결 코드를 만들었어요.')}
+            >
+              대결 코드 만들기
+            </button>
+            <div className="modal-text-links">
+              <button type="button" className="modal-text-link" onClick={close}>다음에 하기</button>
+            </div>
+          </div>
+        </>
+      ) : (
+        <form className="duel-code-form" onSubmit={async e => {
+          e.preventDefault()
+          const ok = await league.post('/duel/join', { code: joinCode }, '24시간 대결을 시작했어요.')
+          if (ok) { setJoinCode(''); ranks() }
+        }}>
+          <input
+            className="modal-single-input tabular"
+            aria-label="대결 코드"
+            placeholder="대결 코드 6자리"
+            maxLength={6}
+            autoComplete="off"
+            autoCapitalize="characters"
+            value={joinCode}
+            onChange={e => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+          />
+          <div className="modal-cta-stack">
+            <button
+              type="submit"
+              className="modal-primary-btn"
+              disabled={league.busy || joinCode.length !== 6 || !league.live}
+            >
+              대결 입장하기
+            </button>
+            <div className="modal-text-links">
+              <button type="button" className="modal-text-link" onClick={close}>다음에 하기</button>
+            </div>
+          </div>
+        </form>
+      )}
     </>}
   </BottomSheet>
 }

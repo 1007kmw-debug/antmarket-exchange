@@ -6,7 +6,7 @@ import { formatBean, formatPriceBean, formatSignedPercent } from '../currency'
 import { getRoomLivePrice } from '../chartUtils'
 import { TargetOrderIcon } from '../Icons'
 import { formatSignedBean } from '../uiFormat'
-import { BottomSheet, SheetTitle } from './BottomSheet'
+import { BottomSheet, SheetCloseButton, SheetTitle } from './BottomSheet'
 
 type Props = {
   selectedCoin: CoinDef
@@ -50,9 +50,7 @@ export function ManageSheet({
     <BottomSheet label="포지션 관리" onClose={onClose}>
       <div className="order-sheet-head">
         <SheetTitle coin={selectedCoin} title="포지션 관리" />
-        <button type="button" className="order-close-btn" onClick={onClose}>
-          닫기
-        </button>
+        <SheetCloseButton onClose={onClose} />
       </div>
 
       <div className={`manage-hero-card tabular ${isProfit ? 'up' : 'down'}`}>

@@ -1,5 +1,5 @@
 import { type CoinDef } from '../coins'
-import { AssetBadge } from '../Icons'
+import { AssetBadge, CloseIcon } from '../Icons'
 
 import type { ReactNode } from 'react'
 
@@ -26,6 +26,26 @@ export function BottomSheet({ label, onClose, className, onContentClick, childre
       >
         {children}
       </div>
+    </div>
+  )
+}
+
+export function SheetCloseButton({ onClose, label = '닫기' }: { onClose: () => void; label?: string }) {
+  return (
+    <button type="button" className="sheet-close-x" aria-label={label} onClick={onClose}>
+      <CloseIcon size={20} />
+    </button>
+  )
+}
+
+export function ModalHeader({ title, subtitle, onClose }: { title: string; subtitle?: string; onClose: () => void }) {
+  return (
+    <div className="modal-head">
+      <div className="modal-title-group">
+        <h2 className="modal-title">{title}</h2>
+        {subtitle && <p className="modal-subtitle">{subtitle}</p>}
+      </div>
+      <SheetCloseButton onClose={onClose} />
     </div>
   )
 }

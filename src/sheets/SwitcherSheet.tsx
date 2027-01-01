@@ -3,7 +3,7 @@ import { formatPriceBean, formatSignedPercent } from '../currency'
 import { calcRefChangePct, getCoinRefPrice } from '../dailyOpen'
 import { getRoomLivePrice } from '../chartUtils'
 import { AssetBadge, StarIcon } from '../Icons'
-import { BottomSheet } from './BottomSheet'
+import { BottomSheet, ModalHeader } from './BottomSheet'
 
 type Props = {
   m: MarketState
@@ -24,12 +24,11 @@ export function SwitcherSheet({
 }: Props) {
   return (
     <BottomSheet label="종목 빠른 전환" onClose={onClose}>
-      <div className="order-sheet-head">
-        <strong>종목 빠른 전환</strong>
-        <button type="button" className="order-close-btn" onClick={onClose}>
-          닫기
-        </button>
-      </div>
+      <ModalHeader
+        title="종목 빠른 전환"
+        subtitle="관심 종목이 상단에 먼저 표시돼요"
+        onClose={onClose}
+      />
       <div className="switcher-list">
         {[...m.activeCoins]
           .sort((a, b) => Number(favorites.includes(b.id)) - Number(favorites.includes(a.id)))

@@ -9,7 +9,7 @@ import {
   formatSignedBean,
   parseOrderInput
 } from '../uiFormat'
-import { BottomSheet, SheetTitle } from './BottomSheet'
+import { BottomSheet, SheetCloseButton, SheetTitle } from './BottomSheet'
 
 const TP_PRESETS = [5, 10, 25, 50]
 const SL_PRESETS = [3, 5, 10, 20]
@@ -81,9 +81,7 @@ export function OrderSheet({
     <BottomSheet label="자동 청산 예약 (TP/SL)" onClose={onClose}>
       <div className="order-sheet-head">
         <SheetTitle coin={selectedCoin} title="자동 청산 예약 (TP/SL)" detail={`${selectedPos.side === 'long' ? '롱' : '공매도'} ${selectedPos.leverage}배`} />
-        <button type="button" className="order-close-btn" onClick={onClose}>
-          닫기
-        </button>
+        <SheetCloseButton onClose={onClose} />
       </div>
 
       <div className="order-sheet-meta tabular">

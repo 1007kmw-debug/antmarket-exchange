@@ -1,7 +1,7 @@
 import { formatCompactBean } from '../currency'
 import { DAILY_MISSIONS, type MissionId } from '../missions'
 import type { MissionView } from '../missionSync'
-import { BottomSheet } from './BottomSheet'
+import { BottomSheet, ModalHeader } from './BottomSheet'
 
 type Props = {
   missionState: MissionView | null
@@ -22,43 +22,33 @@ export function MissionSheet({
 }: Props) {
   return (
     <BottomSheet className="mission-sheet" label="오늘의 미션" onClose={onClose}>
-      <div className="order-sheet-head">
-        <strong>오늘의 미션 {missionState?.completedCount ?? '–'}/{DAILY_MISSIONS.length}</strong>
-        <button type="button" className="order-close-btn" onClick={onClose}>
-          닫기
-        </button>
-      </div>
-      <div className="order-sheet-meta tabular">
-        <span>연속 수익 {missionState?.winStreak ?? '–'}연승</span>
-        <span className="color-gold">매일 00:00 KST 초기화</span>
-      </div>
+      <ModalHeader
+        title="오늘의 미션"
+        subtitle={`완료 ${missionState?.completedCount ?? '–'}/${DAILY_MISSIONS.length} · 연속 수익 ${missionState?.winStreak ?? '–'}연승 · 매일 자정 초기화`}
+        onClose={onClose}
+      />
       {error ? (
         <div className="mission-status" role="status">
           <span>{error}</span>
           <button type="button" className="mission-claim-btn" onClick={onRetry}>다시 불러오기</button>
         </div>
       ) : !missionState && <div className="mission-status" role="status">미션을 불러오는 중...</div>}
-      <div className="mission-list">
+      <div className="mission-row-list">
         {missionState?.missions.map(def => {
           const { progress: prog, completed: done, claimed } = def
-          const pct = Math.min(100, Math.round((prog / def.target) * 100))
           return (
-            <div key={def.id} className={`mission-card${done && !claimed ? ' ready' : ''}${claimed ? ' claimed' : ''}`}>
-              <div className="mission-card-top">
-                <div>
-                  <strong>{def.title}</strong>
-                  <p>{def.desc}</p>
+            <div key={def.id} className={`mission-row${done && !claimed ? ' ready' : ''}${claimed ? ' claimed' : ''}`}>
+              <div className="mission-row-copy">
+                <div className="mission-row-title">
+                  <span>{def.title}</span>
+                  {done && !claimed && <span className="modal-tint-badge gold">달성</span>}
                 </div>
-                <span className="mission-reward tabular">+{formatCompactBean(def.rewardBeans)}</span>
+                <p className="mission-row-desc">{def.desc}</p>
               </div>
-              <div className="mission-card-foot">
-                <div className="mission-bar-wrap">
-                  <div className="mission-bar">
-                    <div style={{ width: `${pct}%` }} />
-                  </div>
-                  <span className="mission-prog tabular">
-                    {prog}/{def.target}
-                  </span>
+              <div className="mission-row-side">
+                <div className="mission-row-meta tabular">
+                  <span className="mission-row-reward">+{formatCompactBean(def.rewardBeans)}</span>
+                  <span>{prog}/{def.target}</span>
                 </div>
                 <button
                   type="button"
@@ -66,12 +56,19 @@ export function MissionSheet({
                   disabled={!done || claimed || claimingMissionId !== null}
                   onClick={() => handleClaimMission(def.id)}
                 >
-                  {claimingMissionId === def.id ? '지급 중...' : claimed ? '수령 완료' : done ? '보상 받기' : '진행 중'}
+                  {claimingMissionId === def.id ? '지급 중...' : claimed ? '완료' : done ? '보상 받기' : '진행 중'}
                 </button>
               </div>
             </div>
           )
         })}
+      </div>
+      <div className="modal-cta-stack">
+        <div className="modal-text-links">
+          <button type="button" className="modal-text-link" onClick={onClose}>
+            닫기
+          </button>
+        </div>
       </div>
     </BottomSheet>
   )

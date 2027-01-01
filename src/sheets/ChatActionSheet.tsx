@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { REPORT_REASONS, type ChatMessageDto, type ReportReason } from '../api'
-import { AvatarBadge } from '../Icons'
-import { BottomSheet } from './BottomSheet'
+import { BottomSheet, ModalHeader } from './BottomSheet'
 
 const REASON_LABELS: Record<ReportReason, string> = {
   spam: '도배·스팸',
@@ -28,59 +27,63 @@ export function ChatActionSheet({ target, busy, onReport, onBlock, onClose }: Pr
     setReason('spam')
   }, [target.id])
 
-  const sideLabel = target.senderSide === 'long' ? '롱' : target.senderSide === 'short' ? '공매도' : null
-  const sideClass = target.senderSide ? ` side-${target.senderSide}` : ''
+  const title =
+    step === 'menu'
+      ? `${target.senderNickname}님 메시지`
+      : step === 'report'
+        ? '신고 사유를 선택해 주세요'
+        : `${target.senderNickname}님을 차단할까요?`
+  const subtitle =
+    step === 'menu'
+      ? target.text
+      : step === 'report'
+        ? '부적절한 메시지는 운영 기준에 따라 검토해요'
+        : '차단 관리에서 언제든 다시 해제할 수 있어요'
 
   return (
     <BottomSheet label="채팅 관리" onClose={onClose} className="chat-action-sheet">
-      <div className="order-sheet-head">
-        <div className="chat-action-user">
-          <AvatarBadge name={target.senderNickname || '개미'} side={target.senderSide} isSelf={false} />
-          <div className="chat-action-user-meta">
-            <div className="chat-action-nick-row">
-              <strong>{target.senderNickname}</strong>
-              {sideLabel && <span className={`chat-badge${sideClass}`}>{sideLabel}</span>}
-            </div>
-            <span className="chat-action-snippet">{target.text}</span>
-          </div>
-        </div>
-        <button type="button" className="order-close-btn" onClick={onClose}>
-          닫기
-        </button>
-      </div>
+      <ModalHeader title={title} subtitle={subtitle} onClose={onClose} />
 
       {step === 'menu' && (
-        <div className="chat-action-menu">
-          <button
-            type="button"
-            className="chat-action-item"
-            disabled={busy}
-            onClick={() => setStep('report')}
-          >
-            <div>
-              <strong>신고하기</strong>
-              <small>부적절한 메시지를 운영 기준에 따라 접수합니다</small>
+        <>
+          <div className="chat-action-menu">
+            <button
+              type="button"
+              className="chat-action-item"
+              disabled={busy}
+              onClick={() => setStep('report')}
+            >
+              <div>
+                <strong>신고하기</strong>
+                <small>부적절한 메시지를 운영 기준에 따라 접수해요</small>
+              </div>
+              <span className="chat-action-arrow">›</span>
+            </button>
+            <button
+              type="button"
+              className="chat-action-item danger"
+              disabled={busy}
+              onClick={() => setStep('block')}
+            >
+              <div>
+                <strong>이 사용자 차단하기</strong>
+                <small>기존 및 앞으로의 메시지가 내 화면에서 숨겨져요</small>
+              </div>
+              <span className="chat-action-arrow">›</span>
+            </button>
+          </div>
+          <div className="modal-cta-stack">
+            <div className="modal-text-links">
+              <button type="button" className="modal-text-link" onClick={onClose}>
+                닫기
+              </button>
             </div>
-            <span className="chat-action-arrow">›</span>
-          </button>
-          <button
-            type="button"
-            className="chat-action-item danger"
-            disabled={busy}
-            onClick={() => setStep('block')}
-          >
-            <div>
-              <strong>이 사용자 차단하기</strong>
-              <small>기존 및 앞으로의 메시지가 내 화면에서 숨겨집니다</small>
-            </div>
-            <span className="chat-action-arrow">›</span>
-          </button>
-        </div>
+          </div>
+        </>
       )}
 
       {step === 'report' && (
         <div className="chat-report-panel">
-          <div className="chat-report-label">신고 사유를 선택해 주세요</div>
           <div className="chat-reason-list" role="radiogroup" aria-label="신고 사유 선택">
             {REPORT_REASONS.map(r => (
               <button
@@ -96,50 +99,50 @@ export function ChatActionSheet({ target, busy, onReport, onBlock, onClose }: Pr
               </button>
             ))}
           </div>
-          <div className="dock-row chat-action-btns">
+          <div className="modal-cta-stack">
             <button
               type="button"
-              className="btn-action-half"
-              disabled={busy}
-              onClick={() => setStep('menu')}
-            >
-              이전
-            </button>
-            <button
-              type="button"
-              className="btn-long"
+              className="modal-primary-btn danger"
               disabled={busy}
               onClick={() => onReport(target, reason)}
             >
-              {busy ? '접수 중...' : '신고 접수'}
+              {busy ? '접수하는 중...' : '신고 접수'}
             </button>
+            <div className="modal-text-links">
+              <button type="button" className="modal-text-link" disabled={busy} onClick={() => setStep('menu')}>
+                이전
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {step === 'block' && (
         <div className="chat-block-confirm">
-          <p>
-            <strong>{target.senderNickname}</strong>님을 차단할까요?<br />
-            차단된 사용자의 메시지는 내 화면에 표시되지 않으며, <strong>차단 관리</strong>에서 언제든 해제할 수 있습니다.
-          </p>
-          <div className="dock-row chat-action-btns">
+          <div className="modal-summary-list">
+            <div className="modal-kv-row">
+              <span className="modal-kv-label">대상</span>
+              <span className="modal-kv-val">{target.senderNickname}</span>
+            </div>
+            <div className="modal-kv-row">
+              <span className="modal-kv-label">적용 범위</span>
+              <span className="modal-kv-val">기존·신규 메시지 숨김</span>
+            </div>
+          </div>
+          <div className="modal-cta-stack">
             <button
               type="button"
-              className="btn-action-half"
-              disabled={busy}
-              onClick={() => setStep('menu')}
-            >
-              취소
-            </button>
-            <button
-              type="button"
-              className="btn-long"
+              className="modal-primary-btn danger"
               disabled={busy}
               onClick={() => onBlock(target)}
             >
-              {busy ? '처리 중...' : '차단하기'}
+              {busy ? '처리하는 중...' : '차단하기'}
             </button>
+            <div className="modal-text-links">
+              <button type="button" className="modal-text-link" disabled={busy} onClick={() => setStep('menu')}>
+                취소
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,6 +1,6 @@
 import type { PublicUser } from '../api'
 import { AvatarBadge } from '../Icons'
-import { BottomSheet } from './BottomSheet'
+import { BottomSheet, ModalHeader } from './BottomSheet'
 
 type Props = {
   blocks: PublicUser[]
@@ -12,28 +12,23 @@ type Props = {
 }
 
 export function BlockListSheet({ blocks, loading, busyId, wsMode, onUnblock, onClose }: Props) {
+  const isEmpty = wsMode !== 'live' || loading || blocks.length === 0
   return (
     <BottomSheet label="차단 관리" onClose={onClose} className="block-list-sheet">
-      <div className="order-sheet-head">
-        <div className="sheet-title-block">
-          <strong className="sheet-action-title">차단 관리</strong>
-          <span className="sheet-coin-ticker">
-            차단한 사용자 {blocks.length}명
-          </span>
-        </div>
-        <button type="button" className="order-close-btn" onClick={onClose}>
-          닫기
-        </button>
-      </div>
+      <ModalHeader
+        title="차단 관리"
+        subtitle={`차단한 사용자 ${blocks.length}명`}
+        onClose={onClose}
+      />
 
       {wsMode !== 'live' ? (
         <div className="block-empty-state">
-          실시간 서버 연결 시 차단 목록을 불러오고 관리할 수 있습니다.
+          실시간 서버 연결 시 차단 목록을 불러오고 관리할 수 있어요.
         </div>
       ) : loading ? (
-        <div className="block-empty-state">차단 목록을 불러오는 중...</div>
+        <div className="block-empty-state">차단 목록을 불러오는 중이에요...</div>
       ) : blocks.length === 0 ? (
-        <div className="block-empty-state">차단한 사용자가 없습니다.</div>
+        <div className="block-empty-state">차단한 사용자가 없어요.</div>
       ) : (
         <div className="block-list">
           {blocks.map(user => (
@@ -54,6 +49,20 @@ export function BlockListSheet({ blocks, loading, busyId, wsMode, onUnblock, onC
           ))}
         </div>
       )}
+
+      <div className="modal-cta-stack">
+        {isEmpty ? (
+          <button type="button" className="modal-primary-btn" onClick={onClose}>
+            확인
+          </button>
+        ) : (
+          <div className="modal-text-links">
+            <button type="button" className="modal-text-link" onClick={onClose}>
+              닫기
+            </button>
+          </div>
+        )}
+      </div>
     </BottomSheet>
   )
 }

@@ -28,9 +28,13 @@
   font-size: 13px;
   font-weight: 800;
 }
-.duel-sheet .amber {
-  background: #ffbf45;
-  color: #352005;
+.duel-sheet .segments {
+  margin-top: 2px;
+}
+.duel-sheet .duel-code-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 .contest-tracks { margin: 8px 0; }
 .contest-tracks button.pair { width: 100%; padding: 12px 0; gap: 8px; font-size: 13px; }
@@ -106,8 +110,6 @@
 }
 .league-input input::placeholder { font-size: 13px; letter-spacing: normal; }
 .league-code button { background: var(--brand-gold-soft); color: var(--accent); }
-.duel-sheet p { color: var(--text-2); font-size: 13px; line-height: 1.65; word-break: keep-all; }
-.duel-sheet .league-input, .duel-sheet .league-code { margin: 0; }
 .league-filters { display: grid; gap: 8px; margin-bottom: 12px; }
 .league-filters .segments { background: var(--card); padding: 4px; border-radius: 15px; }
 .league-filters .segments button { padding: 9px 2px; position: relative; }

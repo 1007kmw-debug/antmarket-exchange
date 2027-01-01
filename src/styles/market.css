@@ -676,47 +676,84 @@
   white-space: nowrap;
 }
 
-.mission-card-foot {
-  margin-top: 8px;
+.mission-row-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 55dvh;
+  overflow-y: auto;
+  margin-top: 4px;
+}
+
+.mission-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line-soft);
 }
 
-.mission-bar-wrap {
-  flex: 1;
+.mission-row:last-child {
+  border-bottom: none;
+  padding-bottom: 4px;
+}
+
+.mission-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.mission-row-title {
   display: flex;
   align-items: center;
   gap: 6px;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+  word-break: keep-all;
 }
 
-.mission-bar {
-  flex: 1;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--bg);
-  overflow: hidden;
+.mission-row-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.4;
+  word-break: keep-all;
 }
 
-.mission-bar div {
-  height: 100%;
-  background: var(--brand-gold);
-  border-radius: 999px;
+.mission-row-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
-.mission-prog {
-  font-size: 10.5px;
-  font-weight: 800;
-  color: var(--text-2);
+.mission-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
   white-space: nowrap;
 }
 
+.mission-row-reward {
+  color: var(--accent);
+}
+
+.mission-row.claimed .mission-row-reward {
+  color: var(--muted);
+}
+
 .mission-claim-btn {
-  padding: 5px 10px;
-  border-radius: 8px;
+  padding: 6px 12px;
+  border-radius: 10px;
   border: 1px solid var(--line);
-  background: var(--bg);
+  background: var(--pill);
   color: var(--muted);
   font-size: 11px;
   font-weight: 800;

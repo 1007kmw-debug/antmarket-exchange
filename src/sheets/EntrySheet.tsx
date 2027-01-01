@@ -19,7 +19,7 @@ import {
   formatSignedBean,
   parseNumericInput
 } from '../uiFormat'
-import { BottomSheet, SheetTitle } from './BottomSheet'
+import { BottomSheet, SheetCloseButton, SheetTitle } from './BottomSheet'
 
 const LEV_META: Record<Leverage, { label: string; note: string }> = {
   1: { label: '1배', note: '롱 없음 · 숏 +30%' },
@@ -202,13 +202,7 @@ export function EntrySheet({
               </div>
             )}
           </div>
-          <button
-            type="button"
-            className="order-close-btn"
-            onClick={onClose}
-          >
-            닫기
-          </button>
+          <SheetCloseButton onClose={onClose} />
         </div>
       </div>
 

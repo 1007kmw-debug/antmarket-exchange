@@ -124,6 +124,7 @@ import {
   AssetBadge,
   BackChevronIcon,
   ChevronDownIcon,
+  CloseIcon,
   MarketNavIcon,
   SettingsIcon,
   SoundIcon,
@@ -153,7 +154,7 @@ import { RankingTab } from './views/RankingTab'
 import { DuelSheet, InviteCards, LeagueHome } from './views/LeagueCards'
 import { useLeague } from './leagueApi'
 import { HomeTab, MoreTab } from './views/Lobby'
-import { BottomSheet } from './sheets/BottomSheet'
+import { BottomSheet, ModalHeader, SheetCloseButton } from './sheets/BottomSheet'
 
 const GuideTour = lazy(() => import('./views/GuideTour'))
 
@@ -277,11 +278,12 @@ function useLazyRef<T>(create: () => T) {
   return ref as React.RefObject<T>
 }
 
-function formatCooldownMMSS(seconds: number): string {
+function formatCooldownKorean(seconds: number): string {
   const total = Math.max(0, Math.ceil(seconds))
-  const mm = String(Math.floor(total / 60)).padStart(2, '0')
-  const ss = String(total % 60).padStart(2, '0')
-  return `${mm}:${ss}`
+  const mins = Math.floor(total / 60)
+  const secs = total % 60
+  if (mins > 0) return `${mins}분 ${String(secs).padStart(2, '0')}초`
+  return `${secs}초`
 }
 
 function wsErrorMessage(err: WsErrorPayload): string {
@@ -2332,9 +2334,7 @@ export function App() {
           <div className="settings-popover" role="dialog" aria-label="환경설정">
             <div className="settings-head">
               <strong>환경설정</strong>
-              <button type="button" className="order-close-btn" onClick={() => setSettingsOpen(false)}>
-                닫기
-              </button>
+              <SheetCloseButton onClose={() => setSettingsOpen(false)} />
             </div>
 
             <div className="settings-row">
@@ -2495,7 +2495,7 @@ export function App() {
                       setLiquidationNotice(null)
                     }}
                   >
-                    ×
+                    <CloseIcon size={16} />
                   </button>
                 </div>
               </div>
@@ -2884,18 +2884,63 @@ export function App() {
           finish={() => { closeGuide(); showToast('가이드를 마쳤어요.') }}/>
       </Suspense>}
       {panel === 'account' && (
-        <BottomSheet label="기본 계좌" onClose={() => setPanel(null)}>
-          <div className="order-sheet-head">
-            <strong>기본 계좌</strong>
-            <button className="order-close-btn" onClick={() => setPanel(null)}>닫기</button>
+        <BottomSheet label="기본 계좌 관리" className="account-sheet" onClose={() => setPanel(null)}>
+          <ModalHeader
+            title="기본 계좌 관리"
+            subtitle={
+              isServerMode
+                ? '실시간 서버 계좌는 초기화할 수 없어요'
+                : '초기화하면 보유 포지션과 거래 기록이 사라져요'
+            }
+            onClose={() => setPanel(null)}
+          />
+          <div className="modal-summary-list">
+            <div className="modal-kv-row">
+              <span className="modal-kv-label">총자산</span>
+              <span className="modal-kv-val">{formatBean(equity)}</span>
+            </div>
+            <div className="modal-kv-row">
+              <span className="modal-kv-label">주문 가능 콩</span>
+              <span className="modal-kv-val">{formatBean(marketBalance.cashBeans)}</span>
+            </div>
+            <div className="modal-kv-row">
+              <span className="modal-kv-label">보유 포지션</span>
+              <span className="modal-kv-val">{marketBalance.openPositionCount}개</span>
+            </div>
           </div>
-          <button className="secondary-btn" onClick={openMissions}>일일 미션 열기</button>
-          {isServerMode ? <p>실시간 계좌는 초기화할 수 없어요.</p> : <>
-            <p>초기화하면 보유 포지션과 거래 기록이 사라져요.</p>
-            <button className="secondary-btn danger" onClick={handleResetAccount}>
-              {formatCompactBean(INITIAL_SEED)}으로 초기화
-            </button>
-          </>}
+          <div className="modal-cta-stack">
+            {isBankruptNow ? (
+              <button
+                type="button"
+                className="modal-primary-btn"
+                onClick={() => {
+                  setPanel(null)
+                  openRescueModal()
+                }}
+              >
+                무료 콩 받기
+              </button>
+            ) : (
+              <button type="button" className="modal-primary-btn" onClick={openMissions}>
+                일일 미션 보기
+              </button>
+            )}
+            <div className="modal-text-links">
+              {isBankruptNow && (
+                <button type="button" className="modal-text-link" onClick={openMissions}>
+                  일일 미션 보기
+                </button>
+              )}
+              {!isServerMode && (
+                <button type="button" className="modal-text-link danger" onClick={handleResetAccount}>
+                  {formatCompactBean(INITIAL_SEED)}으로 초기화
+                </button>
+              )}
+              <button type="button" className="modal-text-link" onClick={() => setPanel(null)}>
+                닫기
+              </button>
+            </div>
+          </div>
         </BottomSheet>
       )}
 
@@ -3062,158 +3107,130 @@ export function App() {
       {isServerBankrupt && rescueOpen && (() => {
         const freeRemaining = emergencyRescue?.freeRemaining ?? 3
         const freeLimit = emergencyRescue?.freeLimit ?? 3
-        const cooldownTotal = emergencyRescue?.cooldownSec ?? 600
         const hasFree = freeRemaining > 0
         const inCooldown = !hasFree && serverRescueCooldownLeft > 0
-        const pctWidth = hasFree
-          ? 100
-          : Math.max(0, Math.min(100, ((cooldownTotal - serverRescueCooldownLeft) / cooldownTotal) * 100))
-        const goShortcut = (targetTab: 'ranking' | 'more') => {
+        const rewardText = hasFree ? '500,000' : '200,000'
+        const goEarnMore = () => {
           closeRescueModal()
           closeAllSheets()
           setSelectedCoinId(null)
           selectedCoinRef.current = null
-          setTab(targetTab)
-          if (targetTab === 'ranking') league.select(1)
+          setTab('home')
         }
         return (
-          <div className="modal-backdrop" onClick={closeRescueModal}>
-            <div className="rescue-card" onClick={e => e.stopPropagation()}>
-              <div className="rescue-card-head">
-                <h2>무료 콩 충전</h2>
-                <button type="button" className="order-close-btn" onClick={closeRescueModal}>
-                  닫기
-                </button>
+          <BottomSheet label="무료 콩 충전" className="rescue-sheet" onClose={closeRescueModal}>
+            <ModalHeader
+              title={hasFree ? '무료 콩 50만콩을 받을 수 있어요' : '20만콩 무료 충전을 받을 수 있어요'}
+              subtitle="보유 콩이 1만콩 미만이고 열린 포지션이 없을 때 충전돼요"
+              onClose={closeRescueModal}
+            />
+            <div className="modal-summary-list">
+              <div className="modal-kv-row">
+                <span className="modal-kv-label">충전 금액</span>
+                <span className="modal-kv-val">+{rewardText}{CURRENCY_UNIT}</span>
               </div>
-              <div className={`rescue-quota-pill tabular${hasFree ? '' : ' empty'}`}>
-                {hasFree ? `오늘 ${freeRemaining}/${freeLimit}회 남음` : `오늘 무료 ${freeLimit}회 모두 사용`}
+              <div className="modal-kv-row">
+                <span className="modal-kv-label">오늘 남은 무료 충전</span>
+                <span className="modal-kv-val">
+                  {hasFree ? (
+                    <>
+                      <span className="modal-tint-badge gold">남음</span>
+                      <span>{freeRemaining} / {freeLimit}회</span>
+                    </>
+                  ) : (
+                    <span>오늘 {freeLimit}회 모두 사용 · 10분마다 20만{CURRENCY_UNIT}</span>
+                  )}
+                </span>
               </div>
-              <p>
-                {hasFree ? (
-                  <>
-                    보유 {CURRENCY_UNIT}이 1만{CURRENCY_UNIT} 미만이고 열린 포지션이 없어 무료로 다시 받을 수 있어요.<br />
-                    하루 {freeLimit}회 <strong>50만{CURRENCY_UNIT}</strong>을 즉시 받을 수 있어요.<br />
-                    <span className="color-gold small-tag">(한국 시간 자정 횟수 초기화)</span>
-                  </>
-                ) : (
-                  <>
-                    보유 {CURRENCY_UNIT}이 1만{CURRENCY_UNIT} 미만이고 열린 포지션이 없어 무료로 다시 받을 수 있어요.<br />
-                    오늘 무료 {freeLimit}회를 모두 사용해 10분마다 <strong>20만{CURRENCY_UNIT}</strong>을 받을 수 있어요.
-                  </>
-                )}
-              </p>
-              <div className="rescue-timer">
-                <div style={{ width: `${pctWidth}%` }} />
-              </div>
-              <div className="rescue-actions">
-                <button
-                  type="button"
-                  className="rescue-tap-btn tabular"
-                  disabled={rescuePending || connState !== 'live' || inCooldown}
-                  onClick={handleServerRescue}
-                >
-                  {rescuePending
-                    ? '충전 처리 중...'
-                    : connState !== 'live'
-                      ? '연결 복구 중...'
-                      : inCooldown
-                        ? '10분 후 20만콩 받기'
-                        : hasFree
-                          ? '50만콩 받기'
-                          : '20만콩 받기'}
-                  <small>
-                    {inCooldown
-                      ? `${formatCooldownMMSS(serverRescueCooldownLeft)} 남음`
+              {inCooldown && (
+                <div className="modal-kv-row">
+                  <span className="modal-kv-label">다음 충전까지</span>
+                  <span className="modal-kv-val">
+                    <span className="modal-tint-badge muted">대기</span>
+                    <span>{formatCooldownKorean(serverRescueCooldownLeft)}</span>
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="modal-cta-stack">
+              <button
+                type="button"
+                className="modal-primary-btn tabular"
+                disabled={rescuePending || connState !== 'live' || inCooldown}
+                onClick={handleServerRescue}
+              >
+                {rescuePending
+                  ? '충전하는 중...'
+                  : connState !== 'live'
+                    ? '연결을 복구하는 중이에요'
+                    : inCooldown
+                      ? `${formatCooldownKorean(serverRescueCooldownLeft)} 후 받을 수 있어요`
                       : hasFree
-                        ? `오늘 ${freeRemaining}/${freeLimit}회 남음 · 즉시 지급`
-                        : '10분 쿨타임 완료 · 즉시 지급'}
-                  </small>
+                        ? '50만콩 받기'
+                        : '20만콩 받기'}
+              </button>
+              <div className="modal-text-links">
+                <button type="button" className="modal-text-link" onClick={goEarnMore}>
+                  미션·대회로 콩 모으기
                 </button>
-              </div>
-              <div className="rescue-shortcuts-label">다른 방법으로 콩 모으기</div>
-              <div className="rescue-shortcuts">
-                <button
-                  type="button"
-                  className="rescue-shortcut-btn"
-                  onClick={() => {
-                    closeRescueModal()
-                    setMissionSheetOpen(true)
-                  }}
-                >
-                  <span>일일 미션</span>
-                  <small>보상 수령</small>
-                </button>
-                <button
-                  type="button"
-                  className="rescue-shortcut-btn"
-                  onClick={() => goShortcut('ranking')}
-                >
-                  <span>대회 참가</span>
-                  <small>+30만~300만</small>
-                </button>
-                <button
-                  type="button"
-                  className="rescue-shortcut-btn"
-                  onClick={() => goShortcut('more')}
-                >
-                  <span>친구 초대</span>
-                  <small>+100만콩</small>
+                <button type="button" className="modal-text-link" onClick={closeRescueModal}>
+                  다음에 하기
                 </button>
               </div>
             </div>
-          </div>
+          </BottomSheet>
         )
       })()}
 
       {/* Offline Fallback Free Bean Recharge Modal (opt-in) */}
       {!isServerMode && isOfflineBankrupt && rescueOpen && (
-        <div className="modal-backdrop" onClick={closeRescueModal}>
-          <div className="rescue-card" onClick={e => e.stopPropagation()}>
-            <div className="rescue-card-head">
-              <h2>무료 콩 충전</h2>
-              <button type="button" className="order-close-btn" onClick={closeRescueModal}>
-                닫기
-              </button>
+        <BottomSheet label="무료 콩 충전" className="rescue-sheet" onClose={closeRescueModal}>
+          <ModalHeader
+            title="무료 콩을 다시 받을 수 있어요"
+            subtitle="5초 안에 15회 탭하면 오프라인 시드가 충전돼요"
+            onClose={closeRescueModal}
+          />
+          <div className="modal-summary-list">
+            <div className="modal-kv-row">
+              <span className="modal-kv-label">탭 진행</span>
+              <span className="modal-kv-val">{rescueTaps} / {RESCUE_TARGET_TAPS}회</span>
             </div>
-            <p>
-              보유 {CURRENCY_UNIT}이 1만{CURRENCY_UNIT} 미만이고 열린 포지션이 없어 무료로 다시 받을 수 있어요.<br />
-              <strong>5초 안에 15회 탭</strong>해 무료 콩을 충전하세요.<br />
-              <span className="color-gold small-tag">(25회 이상 달성 시 100만{CURRENCY_UNIT} 지급)</span>
-            </p>
-            <div className="rescue-timer">
-              <div style={{ width: `${Math.max(0, Math.min(100, (rescueLeft / RESCUE_DURATION_SEC) * 100))}%` }} />
+            <div className="modal-kv-row">
+              <span className="modal-kv-label">남은 시간</span>
+              <span className="modal-kv-val">{rescueLeft.toFixed(1)}초</span>
             </div>
-            <div className="rescue-actions">
+          </div>
+          <div className="modal-cta-stack">
+            <button
+              type="button"
+              className="modal-primary-btn tabular"
+              onPointerDown={handleRescueTap}
+              onClick={e => {
+                if (e.detail === 0 && rescueActiveRef.current) {
+                  rescueTapsRef.current += 1
+                  setRescueTaps(rescueTapsRef.current)
+                }
+              }}
+            >
+              탭해서 무료 콩 충전
+            </button>
+            <div className="modal-text-links">
               <button
                 type="button"
-                className="rescue-tap-btn tabular"
-                onPointerDown={handleRescueTap}
-                onClick={e => {
-                  if (e.detail === 0 && rescueActiveRef.current) {
-                    rescueTapsRef.current += 1
-                    setRescueTaps(rescueTapsRef.current)
-                  }
-                }}
-              >
-                무료 콩 충전 탭
-                <small>({rescueTaps} / {RESCUE_TARGET_TAPS})</small>
-              </button>
-              <button
-                type="button"
-                className="secondary-btn"
+                className="modal-text-link"
                 onClick={() => {
                   closeRescueModal()
                   setMissionSheetOpen(true)
                 }}
               >
-                일일 미션 보러가기
+                일일 미션 보기
+              </button>
+              <button type="button" className="modal-text-link" onClick={closeRescueModal}>
+                다음에 하기
               </button>
             </div>
-            <div className="tabular rescue-left">
-              남은 시간 {rescueLeft.toFixed(1)}초
-            </div>
           </div>
-        </div>
+        </BottomSheet>
       )}
     </div>
   )
