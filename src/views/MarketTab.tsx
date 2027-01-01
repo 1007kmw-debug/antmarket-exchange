@@ -335,6 +335,7 @@ export function MarketTab({
                       <span className="coin-names">
                         <span className="coin-name">
                           <span className="coin-name-text">{coin.name}</span>
+                          <span className="coin-ticker">{coin.ticker}</span>
                           {coin.delistable && <span className="season-ver-badge tabular" aria-label={'시즌 ' + room.roundNum}>
                             {room.roundNum}.0
                           </span>}
@@ -349,9 +350,11 @@ export function MarketTab({
                         <span className="coin-sub">
                           <b>{formatPriceBean(price)}</b>
                           <b className={pct < 0 ? 'color-down' : pct > 0 ? 'color-up' : ''}>{formatSignedPercent(pct)}</b>
-                          <span className="coin-sub-meta">
-                            {coin.delistable ? <span className="ultra-warning">초고위험 · 상폐 주의</span> : coin.ticker}
-                          </span>
+                          {coin.delistable && (
+                            <span className="coin-sub-meta">
+                              <span className="ultra-warning">초고위험 · 상폐 주의</span>
+                            </span>
+                          )}
                           {isEventMatch && (
                             <span className="theme-event-tag">
                               <ThemeBoltIcon />

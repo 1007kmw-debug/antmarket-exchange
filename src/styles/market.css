@@ -460,7 +460,15 @@
 }
 
 .coin-index { width: 20px; text-align: center; color: var(--muted); font-size: 12px; font-weight: 700; }
-.coin-open .coin-name { flex-wrap: nowrap; font-size: 15px; }
+.coin-open .coin-name { flex-wrap: nowrap; font-size: 15px; min-width: 0; overflow: hidden; }
+.coin-ticker {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .coin-open .coin-sub { flex-wrap: nowrap; margin-top: 4px; gap: 6px; white-space: nowrap; }
 .coin-open .coin-sub b { font-size: 12px; }
 .coin-open .coin-sub b:first-child { color: var(--text-2); }

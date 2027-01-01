@@ -192,8 +192,12 @@ test('MarketTab coin-sub isolates theme badge from ellipsis truncation in both t
   const css = readFileSync(new URL('../src/styles/market.css', import.meta.url), 'utf8')
 
   assert.doesNotMatch(tsx, /MiniSparkline|market-header|spark-wrap|rider-count|room\.riders|명 참여/)
-  assert.match(tsx, /className="coin-open"[^]*?index \+ 1[^]*?<AssetBadge[^]*?coin-name-text[^]*?coin-sub"[^]*?formatPriceBean\(price\)[^]*?formatSignedPercent\(pct\)[^]*?<\/button>\s*<button[^]*?aria-pressed=\{isFav\}/)
-  assert.match(tsx, /<span className="coin-sub-meta">[^]*?<\/span>\s*\{isEventMatch && \(\s*<span className="theme-event-tag">/)
+  assert.match(tsx, /className="coin-open"[^]*?index \+ 1[^]*?<AssetBadge[^]*?<span className="coin-name-text">\{coin\.name\}<\/span>\s*<span className="coin-ticker">\{coin\.ticker\}<\/span>[^]*?coin-sub"[^]*?formatPriceBean\(price\)[^]*?formatSignedPercent\(pct\)[^]*?<\/button>\s*<button[^]*?aria-pressed=\{isFav\}/)
+  assert.match(tsx, /\{coin\.delistable && \(\s*<span className="coin-sub-meta">[^]*?<\/span>\s*\)\}\s*\{isEventMatch && \(\s*<span className="theme-event-tag">/)
+  const coinSubJsx = tsx.match(/<span className="coin-sub">([\s\S]*?)<\/span>\s*<\/span>\s*<\/button>/)?.[1] ?? ''
+  assert.doesNotMatch(coinSubJsx, /coin\.ticker/)
+  assert.match(css, /\.coin-open \.coin-name\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden/)
+  assert.match(css, /\.coin-ticker\s*\{[^}]*flex-shrink:\s*0;[^}]*white-space:\s*nowrap/)
   assert.match(css, /\.coin-open \.coin-sub\s*\{[^}]*flex-wrap:\s*nowrap/)
 
   const coinSubBlock = css.match(/^\.coin-sub\s*\{[^}]*\}/m)?.[0] ?? ''
