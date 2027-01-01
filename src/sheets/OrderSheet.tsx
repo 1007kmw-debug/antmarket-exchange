@@ -2,7 +2,13 @@ import { useState } from 'react'
 import { type CoinDef } from '../coins'
 import { calcPositionValue, type Position, type RoomState } from '../engine'
 import { CURRENCY_UNIT, formatPriceBean, formatSignedPercent } from '../currency'
-import { formatSignedBean, parseOrderInput } from '../uiFormat'
+import {
+  applyFormattedInputChange,
+  formatNumericInput,
+  formatOrderPriceForInput,
+  formatSignedBean,
+  parseOrderInput
+} from '../uiFormat'
 import { BottomSheet, SheetTitle } from './BottomSheet'
 
 const TP_PRESETS = [5, 10, 25, 50]
@@ -37,7 +43,7 @@ export function OrderSheet({
   handleClearAllOrders,
   onClose
 }: Props) {
-  const initialPrice = (price?: number | null) => price == null ? '' : String(roundOrderPrice(price))
+  const initialPrice = (price?: number | null) => formatOrderPriceForInput(price)
   const [tpInput, setTpInput] = useState(() => initialPrice(selectedPos.takeProfitPrice))
   const [slInput, setSlInput] = useState(() => initialPrice(selectedPos.stopLossPrice))
   const rawPrice = displayedPrice ?? selectedCoin.basePrice * selectedRoom.mult
@@ -108,12 +114,27 @@ export function OrderSheet({
         </div>
         <div className="order-input-row">
           <input
-            type="number"
+            type="text"
             inputMode="decimal"
-            step="any"
             disabled={isBlocked}
             value={tpInput}
-            onChange={e => setTpInput(e.target.value)}
+            onChange={e => {
+              const el = e.target
+              const { value, cursor } = applyFormattedInputChange(
+                tpInput,
+                el.value,
+                el.selectionStart,
+                { allowDecimal: true }
+              )
+              setTpInput(value)
+              if (cursor !== null) {
+                requestAnimationFrame(() => {
+                  if (document.activeElement === el) {
+                    el.setSelectionRange(cursor, cursor)
+                  }
+                })
+              }
+            }}
             placeholder={isShort ? '현재가보다 낮은 가격' : '현재가보다 높은 가격'}
           />
           <span className="order-unit">{CURRENCY_UNIT}</span>
@@ -132,7 +153,7 @@ export function OrderSheet({
                 type="button"
                 className="order-preset-btn tp tabular"
                 disabled={invalidTarget}
-                onClick={() => setTpInput(String(target))}
+                onClick={() => setTpInput(formatNumericInput(String(target), { allowDecimal: true }))}
               >
                 {isShort ? `-${p}%` : `+${p}%`}
               </button>
@@ -152,12 +173,27 @@ export function OrderSheet({
         </div>
         <div className="order-input-row">
           <input
-            type="number"
+            type="text"
             inputMode="decimal"
-            step="any"
             disabled={isBlocked}
             value={slInput}
-            onChange={e => setSlInput(e.target.value)}
+            onChange={e => {
+              const el = e.target
+              const { value, cursor } = applyFormattedInputChange(
+                slInput,
+                el.value,
+                el.selectionStart,
+                { allowDecimal: true }
+              )
+              setSlInput(value)
+              if (cursor !== null) {
+                requestAnimationFrame(() => {
+                  if (document.activeElement === el) {
+                    el.setSelectionRange(cursor, cursor)
+                  }
+                })
+              }
+            }}
             placeholder={isShort ? '현재가보다 높은 가격' : '현재가보다 낮은 가격'}
           />
           <span className="order-unit">{CURRENCY_UNIT}</span>
@@ -178,7 +214,7 @@ export function OrderSheet({
                 type="button"
                 className="order-preset-btn sl tabular"
                 disabled={crossesLiq || wrongSide}
-                onClick={() => setSlInput(String(target))}
+                onClick={() => setSlInput(formatNumericInput(String(target), { allowDecimal: true }))}
               >
                 {isShort ? `+${p}%` : `-${p}%`}
               </button>

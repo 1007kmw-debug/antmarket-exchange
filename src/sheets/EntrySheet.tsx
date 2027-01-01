@@ -11,21 +11,14 @@ import {
 } from '../engine'
 import { CURRENCY_UNIT, formatBean, formatPriceBean, formatSignedPercent } from '../currency'
 import { ChevronDownIcon } from '../Icons'
-import { formatSignedBean } from '../uiFormat'
+import {
+  applyFormattedInputChange,
+  formatNumericInput,
+  formatQtyForInput,
+  formatSignedBean,
+  parseNumericInput
+} from '../uiFormat'
 import { BottomSheet, SheetTitle } from './BottomSheet'
-
-function parseDecimalInput(raw: string): number {
-  const cleaned = raw.replace(/,/g, '').trim()
-  if (!cleaned) return NaN
-  const n = Number(cleaned)
-  return Number.isFinite(n) ? n : NaN
-}
-
-function formatQtyInput(qty: number): string {
-  if (!Number.isFinite(qty) || qty <= 0) return ''
-  if (qty >= 100) return String(Math.floor(qty * 100) / 100)
-  return qty.toFixed(2).replace(/\.?0+$/, '')
-}
 
 const LEV_META: Record<Leverage, { label: string; note: string }> = {
   1: { label: '1배', note: '롱 없음 · 숏 +30%' },
@@ -107,10 +100,10 @@ export function EntrySheet({
     if (cash < 10_000) return ''
     const initial = Math.min(cash, Math.max(10_000, Math.floor(cash * 0.5)))
     return entryMode === 'qty' && entryPrice > 0
-      ? formatQtyInput((initial * leverage) / entryPrice)
-      : String(initial)
+      ? formatQtyForInput((initial * leverage) / entryPrice)
+      : formatNumericInput(String(initial), { allowDecimal: false })
   })
-  const parsed = parseDecimalInput(entryInput)
+  const parsed = parseNumericInput(entryInput) ?? NaN
   const rawStake =
     !Number.isFinite(parsed) || parsed <= 0
       ? 0
@@ -144,9 +137,9 @@ export function EntrySheet({
     setEntryMode(nextMode)
     if (Number.isFinite(parsed) && parsed > 0 && entryPrice > 0) {
       if (nextMode === 'qty') {
-        setEntryInput(formatQtyInput((parsed * leverage) / entryPrice))
+        setEntryInput(formatQtyForInput((parsed * leverage) / entryPrice))
       } else {
-        setEntryInput(String(Math.round((parsed * entryPrice) / leverage)))
+        setEntryInput(formatNumericInput(String(Math.round((parsed * entryPrice) / leverage)), { allowDecimal: false }))
       }
     }
   }
@@ -155,7 +148,9 @@ export function EntrySheet({
     if (cash < 10_000 || entryPrice <= 0) return
     const amt = frac >= 1 ? cash : Math.min(cash, Math.max(10_000, Math.floor(cash * frac)))
     setEntryInput(
-      entryMode === 'qty' ? formatQtyInput((amt * leverage) / entryPrice) : String(amt)
+      entryMode === 'qty'
+        ? formatQtyForInput((amt * leverage) / entryPrice)
+        : formatNumericInput(String(amt), { allowDecimal: false })
     )
   }
 
@@ -187,7 +182,7 @@ export function EntrySheet({
                     onClick={() => {
                       triggerTap()
                       if (entryMode === 'qty' && Number.isFinite(rawStake) && rawStake > 0 && entryPrice > 0) {
-                        setEntryInput(formatQtyInput((Math.min(cash, rawStake) * opt) / entryPrice))
+                        setEntryInput(formatQtyForInput((Math.min(cash, rawStake) * opt) / entryPrice))
                       }
                       setLeverage(opt)
                       setLevDropdownOpen(false)
@@ -261,13 +256,26 @@ export function EntrySheet({
           <div className={`entry-input-wrap${inputError ? ' invalid' : ''}`}>
             <input
               type="text"
-              inputMode="decimal"
+              inputMode={entryMode === 'amount' ? 'numeric' : 'decimal'}
               value={entryInput}
               onChange={e => {
-                const next = e.target.value.replace(/[^0-9.,]/g, '')
-                setEntryInput(next)
+                const el = e.target
+                const { value, cursor } = applyFormattedInputChange(
+                  entryInput,
+                  el.value,
+                  el.selectionStart,
+                  { allowDecimal: entryMode === 'qty' }
+                )
+                setEntryInput(value)
+                if (cursor !== null) {
+                  requestAnimationFrame(() => {
+                    if (document.activeElement === el) {
+                      el.setSelectionRange(cursor, cursor)
+                    }
+                  })
+                }
               }}
-              placeholder={entryMode === 'amount' ? `예: 250000` : `예: 100`}
+              placeholder={entryMode === 'amount' ? '예: 250,000' : '예: 100'}
               aria-label={entryMode === 'amount' ? '진입 금액 입력' : '진입 수량 입력'}
             />
             <span className="entry-input-unit">{entryMode === 'amount' ? CURRENCY_UNIT : '개'}</span>
