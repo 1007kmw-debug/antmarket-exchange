@@ -144,6 +144,8 @@ import { InfoTab } from './views/InfoTab'
 import { TalkTab } from './views/TalkTab'
 import { MarketTab, type MarketSubTab, type SortMode } from './views/MarketTab'
 import { PortfolioTab } from './views/PortfolioTab'
+import { MoveLog } from './homeMarket'
+import { HomeMarket } from './views/HomeMarket'
 import { HomeTab, RankingPreview, MoreTab } from './views/Lobby'
 import { BottomSheet } from './sheets/BottomSheet'
 
@@ -286,6 +288,7 @@ export function App() {
   )
   const initialFavs = useMemo(() => loadFavorites(), [])
 
+  const moveLog = useLazyRef(() => new MoveLog())
   const marketRef = useLazyRef(() => createMarket(initialNick, Math.random, 'ultra-only'))
   const audioRef = useLazyRef(() => new MarketAudio())
   const activePointers = useLazyRef(() => new Set<number>())
@@ -968,6 +971,7 @@ export function App() {
         onOpen: () => {
           if (cancelled) return
           playback.reset()
+          if (!hasConnectedServerRef.current) moveLog.current = new MoveLog()
           hasConnectedServerRef.current = true
           connectionEpochRef.current += 1
           wsConnectedRef.current = true
@@ -1049,6 +1053,7 @@ export function App() {
           } else if (msg.type === 'market.snapshot') {
             playback.reset()
             applyMarketSnapshot(m, msg.payload, msg.serverTime)
+            moveLog.current.observe(m, msg.serverTime)
             if (serverWalletRef.current) {
               projectServerStateToMarket(serverWalletRef.current, serverPositionsRef.current)
             }
@@ -1056,6 +1061,7 @@ export function App() {
           } else if (msg.type === 'room.snapshot') {
             playback.reset()
             const chats = applyRoomSnapshot(m, msg.payload, msg.serverTime)
+            moveLog.current.observe(m, msg.serverTime)
             const visible = filterVisibleChats(chats, blockedIdsRef.current)
             setRoomChatsByCoin(prev => ({ ...prev, [msg.payload.coinId]: visible }))
             setTick(v => (v + 1) % 1_000_000)
@@ -1068,6 +1074,7 @@ export function App() {
             const events = applyMarketTick(m, msg.payload, msg.serverTime, {
               serverAuthoritative: hasConnectedServerRef.current
             })
+            moveLog.current.observe(m, msg.serverTime)
             if (serverWalletRef.current) {
               projectServerStateToMarket(serverWalletRef.current, serverPositionsRef.current)
             }
@@ -1310,6 +1317,7 @@ export function App() {
       const effectiveInterval = wsConnectedRef.current ? 0.2 : activePhase === 'countdown' ? 0.1 : cfg.quoteIntervalSec
       if (quoteAccum >= effectiveInterval || contextChanged || hasMajorEvent) {
         quoteAccum = 0
+        if (!wsConnectedRef.current && !hasConnectedServerRef.current) moveLog.current.observe(m, Date.now())
 
         const activeDef = activeId ? COIN_BY_ID[activeId] : undefined
         const display = activeRoom ? playback.sample(activeRoom, now) : undefined
@@ -2068,6 +2076,7 @@ export function App() {
     seenLiqIdsRef.current.clear()
     seenTradeLogIdsRef.current.clear()
     dailyPnl.current.clear()
+    moveLog.current = new MoveLog()
     seenDelistKeysRef.current.clear()
     clearSurvivalBanner()
     lastHeroPriceRef.current = null
@@ -2672,12 +2681,17 @@ export function App() {
       ) : (
         /* Lobby & Main Tabs */
         <div key={tab} className={`scroll-area lobby lobby-${tab}`}>
-          {tab === 'home' && (
+          {tab === 'home' && <>
             <HomeTab state={missionState} openMissions={openMissions} equity={equity}
               count={m.activeCoins.length} holdings={marketBalance.openPositionCount}
               openAssets={() => setTab('portfolio')} trade={trade} claim={handleClaimMission}
               busy={claimingMissionId} error={isServerMode ? missionError : null}/>
-          )}
+            <HomeMarket market={m} live={connState === 'live'} moves={moveLog.current.rows}
+              trade={trade} open={id => {
+                trade()
+                openRoom(id)
+              }}/>
+          </>}
           {tab === 'market' && (
             <MarketTab
               m={m}

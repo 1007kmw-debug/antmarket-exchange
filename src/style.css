@@ -11,6 +11,7 @@
 @import './styles/navigation.css';
 
 @import './styles/lobby.css';
+@import './styles/homeMarket.css';
 
 /* Fixed Disclaimer Footer (padding & height preserved verbatim) */
 .disclaimer-bar {
