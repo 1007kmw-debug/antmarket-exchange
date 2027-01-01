@@ -89,9 +89,9 @@ export type AppCopy = {
 }
 
 const TOSS_COPY: AppCopy = {
-  brandName: '개미마켓',
+  brandName: '야수증권',
   brandBadge: 'SIM · 모의게임',
-  pageTitle: '개미마켓 · SIM 모의게임',
+  pageTitle: '야수증권 · SIM 모의게임',
   riskAwareness: '과열 구간 추격 진입은 손실이 빠릅니다. 미리 손절(SL) 기준을 세워보세요.',
   disclaimer: '실제 화폐·가상자산과 무관한 무료 모의 게임입니다.',
   longShills: ['상승 기대', '신중 관망', '추세 좋아 보여요', '분할 접근 중'],
@@ -119,7 +119,7 @@ const TOSS_COPY: AppCopy = {
   exitAllSub: '즉시 청산',
   exitHalfProfitSub: '수익 절반',
   exitHalfLossSub: '비중 절반',
-  liveStartTicker: (seed: string) => `[LIVE] 개미마켓 모의 거래 시작 · 시드 ${seed} 지급`,
+  liveStartTicker: (seed: string) => `[LIVE] 야수증권 모의 거래 시작 · 시드 ${seed} 지급`,
   tierLabels: {
     ant: '개미',
     shiller: '리더',
@@ -136,7 +136,7 @@ const TOSS_COPY: AppCopy = {
   titles: {
     betrayLegend: '타이밍 이탈 장인',
     bankruptFrequent: '파산 구제 단골',
-    chaebol: '개미마켓 자산왕',
+    chaebol: '야수증권 자산왕',
     whale: '시장 큰손 참여자',
     highMult: '고수익 기록 보유자',
     betraySingle: '0.5초 탈출 장인',
@@ -150,7 +150,7 @@ const TOSS_COPY: AppCopy = {
     shillerDesc: (cost: string) => `${cost} 속보 띄우기로 방 안 분위기에 영향`,
     whaleName: '큰손 고래 (1,000만콩+)',
     whaleDesc: '내 진입·청산 시 방 전체에 큰손 움직임 알림 자동 송출!',
-    chaebolName: '개미마켓 자산왕 (5,000만콩+)',
+    chaebolName: '야수증권 자산왕 (5,000만콩+)',
     chaebolDesc: '오늘의 모의 게임 최상위 티어 · 랭킹 명예의 전당 등극'
   },
   botNames: {

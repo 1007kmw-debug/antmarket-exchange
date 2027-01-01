@@ -717,7 +717,7 @@ test('season ranking uses realized exits and highest remaining entry even after 
 
 test('copy dictionary defaults to toss mode with sanitized strings', () => {
   assert.equal(DEFAULT_COPY_MODE, 'toss')
-  assert.equal(COPY.brandName, '개미마켓')
+  assert.equal(COPY.brandName, '야수증권')
   const global = getCopy('global')
   assert.equal(global.brandName, '개미비트')
 
