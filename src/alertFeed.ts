@@ -115,6 +115,46 @@ export function filterTalkFeed(feed: readonly FeedItem[], filter: 'all' | 'chat'
   return feed.filter(i => i.kind === 'shill' && !isTraderAlert(i))
 }
 
+export type TalkEntry =
+  | { type: 'chat'; id: string; sortKey: number; chat: ChatMessageDto }
+  | { type: 'feed'; id: string; sortKey: number; item: FeedItem; repeats?: number }
+
+const MAX_SYSTEM_CARDS = 3
+
+function systemKey(entry: TalkEntry) {
+  if (entry.type === 'chat' || entry.item.isSelf) return null
+  const item = entry.item
+  if (isTraderAlert(item)) {
+    const { source, action, side } = item.alert
+    return [source, action, side].join(':')
+  }
+  if (item.kind === 'shill') return null
+  // Opposite waves share a kind. Other notices may contain distinct names or headlines.
+  if (item.kind === 'squeeze' && (item.tone === 'up' || item.tone === 'down')) {
+    return item.kind + ':' + item.tone
+  }
+  return [item.kind, item.tone, item.text].join(':')
+}
+
+// Input is chronological. Fold adjacent events before trimming so chat always breaks a run.
+export function compactTalkTimeline(entries: readonly TalkEntry[]): TalkEntry[] {
+  const rows: TalkEntry[] = []
+  let lastKey: string | null = null
+  let systemCount = 0
+  for (const entry of entries) {
+    const key = systemKey(entry)
+    const previous = rows.at(-1)
+    if (key && key === lastKey && previous?.type === 'feed' && entry.type === 'feed') {
+      rows[rows.length - 1] = { ...entry, id: previous.id, repeats: (previous.repeats ?? 1) + 1 }
+    } else {
+      if (key) systemCount++
+      rows.push(entry)
+    }
+    lastKey = key
+  }
+  return rows.filter(row => !systemKey(row) || systemCount-- <= MAX_SYSTEM_CARDS)
+}
+
 export function getTickerPriority(item: Pick<FeedItem, 'kind' | 'alert'>): number {
   if (item.kind === 'rug') return 4
   if (isTraderAlert(item)) return getAlertBadgeMeta(item.alert).priority

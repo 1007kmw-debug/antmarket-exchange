@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { type ChatMessageDto } from '../api'
 import {
+  compactTalkTimeline,
+  type TalkEntry,
   filterTalkFeed,
   formatAlertDisplayText,
   getAlertBadgeMeta,
@@ -8,13 +10,9 @@ import {
   shouldShowAiBadge
 } from '../alertFeed'
 import { type CoinDef } from '../coins'
-import { type FeedItem, type Position, type RoomState, type TradeSide } from '../engine'
+import { type Position, type RoomState, type TradeSide } from '../engine'
 import { formatChatTimeHHMM } from '../marketSync'
 import { AvatarBadge } from '../Icons'
-
-type TimelineItem =
-  | { type: 'chat'; id: string; sortKey: number; chat: ChatMessageDto }
-  | { type: 'feed'; id: string; sortKey: number; item: FeedItem }
 
 type Props = {
   selectedCoin: CoinDef
@@ -68,10 +66,10 @@ export function TalkTab({
   const [hasUnreadFeed, setHasUnreadFeed] = useState(false)
   const [draft, setDraft] = useState('')
 
-  const timeline = useMemo<TimelineItem[]>(() => {
+  const timeline = useMemo<TalkEntry[]>(() => {
     const snap = clockSnapshotRef.current
     const serverNowMs = snap.wallMs + serverOffsetMs
-    const chatItems: TimelineItem[] = roomChats
+    const chatItems: TalkEntry[] = roomChats
       .filter(msg => !blockedIds.has(msg.senderId))
       .map(chat => ({
         type: 'chat',
@@ -81,15 +79,19 @@ export function TalkTab({
       }))
 
     const rawFeed = filterTalkFeed(selectedRoom.feed, talkFilter)
-    const feedItems: TimelineItem[] = rawFeed.map(item => ({
+    const feedItems: TalkEntry[] = rawFeed.reverse().map(item => ({
       type: 'feed',
       id: `feed:${item.id}`,
       sortKey: item.at,
       item
     }))
 
-    return [...chatItems, ...feedItems].sort((a, b) => a.sortKey - b.sortKey)
-  }, [roomChats, blockedIds, selectedRoom.feed, talkFilter, serverOffsetMs])
+    return compactTalkTimeline([...chatItems, ...feedItems].sort((a, b) => a.sortKey - b.sortKey))
+    // Local simulation prepends to the same array in place.
+  }, [roomChats, blockedIds, selectedRoom.feed, selectedRoom.feed[0]?.id, talkFilter, serverOffsetMs])
+
+  const hasUserChat = timeline.some(row => row.type === 'chat' ||
+    (row.item.kind === 'shill' && row.item.isSelf))
 
   const latestEntry = timeline[timeline.length - 1]
   const latestVisibleId = latestEntry?.id ?? null
@@ -154,16 +156,6 @@ export function TalkTab({
   }
 
   const renderTimelineItems = () => {
-    if (timeline.length === 0) {
-      return (
-        <div className="feed-empty-hint">
-          {talkFilter === 'chat'
-            ? '아직 채팅이 없습니다. 먼저 한마디 남겨보세요.'
-            : '아직 기록이 없습니다. 먼저 한마디 남겨보세요.'}
-        </div>
-      )
-    }
-
     return timeline.map(entry => {
       if (entry.type === 'chat') {
         const msg = entry.chat
@@ -223,18 +215,23 @@ export function TalkTab({
       }
 
       const item = entry.item
+      const snap = clockSnapshotRef.current
+      const time = formatChatTimeHHMM(snap.wallMs + serverOffsetMs + (item.at - snap.nowSec) * 1000)
+      const context = (
+        <span className="feed-context tabular">
+          {entry.repeats && <span className="feed-repeat">×{entry.repeats}</span>}
+          <span className="chat-time">{time}</span>
+        </span>
+      )
       if (isTraderAlert(item)) {
         const meta = getAlertBadgeMeta(item.alert)
         const alertText = formatAlertDisplayText(item)
-        const snap = clockSnapshotRef.current
-        const approxUnixMs = snap.wallMs + serverOffsetMs + (item.at - snap.nowSec) * 1000
-        const alertTimeStr = formatChatTimeHHMM(approxUnixMs)
         return (
           <div key={entry.id} className="feed-alert-row">
             <div className={`feed-alert-card tone-${meta.tone}`}>
               <span className={`alert-badge tone-${meta.tone}`}>{meta.badge}</span>
               <span className="feed-alert-text tabular">{alertText}</span>
-              {alertTimeStr && <span className="chat-time tabular">{alertTimeStr}</span>}
+              {context}
             </div>
           </div>
         )
@@ -248,9 +245,6 @@ export function TalkTab({
           isBot && nickname && item.text.startsWith(`@${nickname}`)
             ? `@${nickname}`
             : null
-        const snap = clockSnapshotRef.current
-        const approxUnixMs = snap.wallMs + serverOffsetMs + (item.at - snap.nowSec) * 1000
-        const botTimeStr = formatChatTimeHHMM(approxUnixMs)
         return (
           <div key={entry.id} className={`feed-chat-row${item.isSelf ? ' self' : ''}${isBot ? ' is-bot' : ''}`}>
             {isBot && (
@@ -272,7 +266,7 @@ export function TalkTab({
                     <span className="chat-badge">{item.senderBadge}</span>
                   )}
                 </div>
-                {botTimeStr && <span className="chat-time tabular">{botTimeStr}</span>}
+                <span className="chat-time tabular">{time}</span>
               </div>
               <div className={`chat-bubble${item.isSelf ? ' self' : ''}${isBot ? ' is-bot' : ''}${sideClass}`}>
                 {mentionToken ? (
@@ -292,7 +286,8 @@ export function TalkTab({
       if (item.kind === 'entry' || item.kind === 'rumor') {
         return (
           <div key={entry.id} className="feed-sys">
-            {item.kind === 'rumor' ? `안내 · ${item.text}` : item.text}
+            <span>{item.kind === 'rumor' ? `안내 · ${item.text}` : item.text}</span>
+            {context}
           </div>
         )
       }
@@ -330,6 +325,7 @@ export function TalkTab({
                 <span className={`feed-pill-key ${exitToneClass}`}>{item.text}</span>
               )}
             </span>
+            {context}
           </div>
         )
       }
@@ -351,6 +347,7 @@ export function TalkTab({
                   <span className="feed-pill-key warn">{cleaned}</span>
                 )}
               </span>
+              {context}
             </div>
           )
         }
@@ -372,13 +369,15 @@ export function TalkTab({
                 <span className="feed-pill-name">{cleaned}</span>
               )}
             </span>
+            {context}
           </div>
         )
       }
 
       return (
         <div key={entry.id} className={`feed-banner kind-${item.kind} tone-${item.tone}`}>
-          {item.text}
+          <span>{item.text}</span>
+          {context}
         </div>
       )
     })
@@ -433,7 +432,9 @@ export function TalkTab({
           {wsMode === 'live' ? 'LIVE' : '로컬'}
         </span>
         <span className="feed-header-title">한줄톡</span>
-        <span className="feed-header-count tabular">{selectedRoom.riders}명</span>
+        {selectedRoom.riders > 1 && (
+          <span className="feed-header-count tabular">{selectedRoom.riders}명</span>
+        )}
         <div className="feed-header-right">
           <button
             type="button"
@@ -469,6 +470,11 @@ export function TalkTab({
         <div ref={feedScrollRef} className="room-feed" onScroll={handleFeedScroll}>
           <div className="room-feed-list">
             {renderTimelineItems()}
+            {!hasUserChat && (
+              <div className="feed-empty-hint">
+                {isSelectedDelisted ? '남겨진 의견이 없어요.' : '첫 한줄 의견을 남겨보세요'}
+              </div>
+            )}
           </div>
         </div>
         {hasUnreadFeed && (

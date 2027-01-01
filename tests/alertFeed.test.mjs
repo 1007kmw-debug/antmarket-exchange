@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   LIVE_ALERT_HOLD_MS,
+  compactTalkTimeline,
   createLiveTickerState,
   filterTalkFeed,
   formatAlertDisplayText,
@@ -203,4 +204,36 @@ test('LIVE ticker priority order, expiration, and no re-pinning of expired IDs',
   assert.equal(afterView.kind, 'chat')
   assert.equal(afterView.text, '실유저: 반등인가요')
   assert.equal(afterView.isPinned, false)
+})
+
+function wave(at, tone = 'up', overrides = {}) {
+  const id = String(at)
+  return { type: 'feed', id, sortKey: at, item: makeFeed({ id, at, kind: 'squeeze', tone, ...overrides }) }
+}
+
+test('talk folds only adjacent matching waves and keeps the latest time without mutating input', () => {
+  const entries = [wave(1), wave(2), wave(3), wave(4, 'down')]
+  const rows = compactTalkTimeline(entries)
+  assert.deepEqual(rows.map(r => [r.id, r.item.at, r.repeats]), [['1', 3, 3], ['4', 4, undefined]])
+  assert.equal(entries[0].item.at, 1)
+  assert.equal(entries[0].repeats, undefined)
+})
+
+test('talk keeps three recent cards without trimming chats, AI or personal records', () => {
+  const chat = { type: 'chat', id: 'chat:1', sortKey: 3 }
+  const bot = wave(6, 'neutral', { kind: 'shill' })
+  const own = wave(7, 'danger', { isSelf: true })
+  const rows = compactTalkTimeline([wave(0), wave(1, 'down'), wave(2), chat, wave(4), wave(5, 'down'), bot, own])
+  assert.deepEqual(rows, [wave(2), chat, wave(4), wave(5, 'down'), bot, own])
+})
+
+test('talk groups system cascades by side independently of the underlying liquidation count', () => {
+  const cascade = (at, side) => wave(at, 'danger', {
+    alert: { source: 'system', action: 'cascade', side, count: at + 2 }
+  })
+  const rows = compactTalkTimeline([cascade(1, 'short'), cascade(2, 'short'), cascade(3, 'long')])
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].repeats, 2)
+  assert.equal(rows[0].item.alert.count, 4)
+  assert.equal(rows[1].item.alert.side, 'long')
 })
