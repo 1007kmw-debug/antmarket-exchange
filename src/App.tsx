@@ -2145,7 +2145,7 @@ export function App() {
           )}
           <div className="brand">
             <span className="brand-logo">
-              <AntLogoIcon size={17} />
+              <AntLogoIcon size={20} />
             </span>
             <span>{COPY.brandName}</span>
           </div>

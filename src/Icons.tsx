@@ -2,14 +2,33 @@ import type { CSSProperties } from 'react'
 import type { CoinDef } from './coins'
 import type { TradeSide } from './engine'
 
-export function AntLogoIcon({ size = 18 }: { size?: number }) {
+export function AntLogoIcon({ size = 20 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="2" y="2" width="20" height="20" rx="6" fill="currentColor" fillOpacity="0.16" stroke="currentColor" strokeWidth="1.6" />
-      <circle cx="8.5" cy="14.5" r="2.2" fill="currentColor" />
-      <circle cx="12.5" cy="12" r="2.1" fill="currentColor" />
-      <circle cx="16.2" cy="9.5" r="1.9" fill="currentColor" />
-      <path d="M6.2 17.5L17.8 6.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeOpacity="0.45" />
+      <defs>
+        <linearGradient id="brand-bull-gold" x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#F4C14A" />
+          <stop offset="55%" stopColor="#D9961E" />
+          <stop offset="100%" stopColor="#B06F0C" />
+        </linearGradient>
+      </defs>
+      <circle
+        cx="12"
+        cy="12"
+        r="11"
+        fill="url(#brand-bull-gold)"
+        stroke="#7A4C07"
+        strokeOpacity="0.48"
+        strokeWidth="1"
+      />
+      <path
+        d="M4.9 5.9C5.2 9.1 7.2 11 9.7 11.3L12 10.6L14.3 11.3C16.8 11 18.8 9.1 19.1 5.9C17.5 8 15.3 8.8 12 8.8C8.7 8.8 6.5 8 4.9 5.9Z"
+        fill="#1E1B16"
+      />
+      <path
+        d="M8 11.8L12 12.6L16 11.8L14.4 16.7L12 18.5L9.6 16.7Z"
+        fill="#1E1B16"
+      />
     </svg>
   )
 }
