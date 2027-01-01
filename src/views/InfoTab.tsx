@@ -2,7 +2,7 @@ import { type CoinDef } from '../coins'
 import { COPY } from '../copy'
 import { type RoomState } from '../engine'
 import { formatPriceBean } from '../currency'
-import { formatChartTime, getRoomLivePrice } from '../chartUtils'
+import { formatChartTime, getRoomQuotePrice } from '../chartUtils'
 import { ShieldIcon } from '../Icons'
 
 type Props = {
@@ -24,7 +24,7 @@ export function InfoTab({
     <div className="tab-scroll-panel">
       {(() => {
         const base = selectedCoin.basePrice
-        const curPrice = isSelectedDelisted ? 0 : getRoomLivePrice(selectedRoom, base)
+        const curPrice = isSelectedDelisted ? 0 : getRoomQuotePrice(selectedRoom, base)
         let seasonLow = base
         let seasonHigh = base * Math.max(1, selectedRoom.peakMult)
         for (const cd of selectedRoom.candles) {

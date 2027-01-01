@@ -1,6 +1,6 @@
 import { Metric, pnlTone } from './Records'
 import { useState } from 'react'
-import { formatPredictionChange } from '../chartUtils'
+import { formatPredictionChange, getRoomQuotePrice } from '../chartUtils'
 import { formatBean, formatCompactBean, formatPriceBean } from '../currency'
 import type { MarketState } from '../engine'
 import { TrophyNavIcon, WaveBoltIcon } from '../Icons'
@@ -241,7 +241,7 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
   const { now, duel } = league
   const coin = market.activeCoins.find(c => c.id === prediction?.coinId)
   const room = coin && market.rooms[coin.id]
-  const currentPrice = prediction ? (coin && room ? coin.basePrice * room.mult : prediction.price) : 0
+  const currentPrice = prediction ? (coin && room ? getRoomQuotePrice(room, coin.basePrice) : prediction.price) : 0
   const change = prediction ? formatPredictionChange(currentPrice, prediction.reference) : null
   return <div data-tour-id="games">
     <section className="section-card league-open">

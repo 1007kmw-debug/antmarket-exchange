@@ -12,7 +12,7 @@ import {
   type TradeSide
 } from '../engine'
 import { CURRENCY_UNIT, formatBean, formatPriceBean, formatSignedPercent } from '../currency'
-import { getRoomLivePrice } from '../chartUtils'
+import { getRoomQuotePrice } from '../chartUtils'
 import { AlertTriangleIcon, TargetOrderIcon } from '../Icons'
 import { formatSignedBean } from '../uiFormat'
 
@@ -57,7 +57,7 @@ export function PositionTab({
     <div className="tab-scroll-panel">
       {selectedPos && !isSelectedDelisted ? (
         (() => {
-          const curPrice = displayedPrice ?? getRoomLivePrice(selectedRoom, selectedCoin.basePrice)
+          const curPrice = displayedPrice ?? getRoomQuotePrice(selectedRoom, selectedCoin.basePrice)
           const liveVal = calcPositionValue(selectedPos, displayedPrice == null ? selectedRoom.mult : curPrice / selectedCoin.basePrice)
           const pnl = liveVal - selectedPos.stake
           const pct = (pnl / Math.max(1, selectedPos.stake)) * 100

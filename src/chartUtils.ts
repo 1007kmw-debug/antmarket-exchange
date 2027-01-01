@@ -15,6 +15,14 @@ export function getRoomLivePrice(
   return last ? last.close : basePrice * room.mult
 }
 
+export function getRoomQuotePrice(
+  room: Pick<RoomState, 'phase' | 'status' | 'mult'>,
+  basePrice: number
+): number {
+  if (room.phase === 'countdown') return basePrice
+  return basePrice * room.mult
+}
+
 export function formatChartTime(sec: number): string {
   const s = Math.max(0, Math.round(sec))
   if (s < 60) return `${s}s`

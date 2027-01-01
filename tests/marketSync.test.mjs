@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { COIN_BY_ID } from '../src/coins.ts'
+import { getRoomLivePrice, getRoomQuotePrice } from '../src/chartUtils.ts'
+import { calcRefChangePct, getCoinRefPrice } from '../src/dailyOpen.ts'
 import {
   MAX_CANDLES,
   createMarket,
@@ -556,4 +558,85 @@ test('server pools sync directly without double-counting and serverAuthoritative
   assert.ok(market.player.positions.mon) // NOT settled locally
   assert.equal(market.player.cash, cashBefore)
   assert.equal(market.player.tradeLog.length, logsBefore)
+})
+
+test('getRoomQuotePrice tracks latest applyMarketTick price even when stale candles remain', () => {
+  const market = createMarket('테스터')
+  const base = COIN_BY_ID.mon.basePrice
+  const serverNow = 1_700_000_020_000
+  market.rooms.mon.phase = 'flying'
+  market.rooms.mon.candles = [
+    { time: 0, open: base, high: base, low: base, close: base, volume: 5 }
+  ]
+
+  applyMarketTick(
+    market,
+    {
+      coins: market.activeCoins.map(c =>
+        makeSummary(c, c.id === 'mon' ? { price: 1185, dailyOpen: 1000, changePct: 18.5 } : {})
+      ),
+      activeEvent: null,
+      hanRiverQueue: 0,
+      subscribedCoinId: null,
+      roomCandles: [],
+      roomFeed: [],
+      roomLiquidations: []
+    },
+    serverNow
+  )
+
+  const quotePrice = getRoomQuotePrice(market.rooms.mon, base)
+  assert.ok(Math.abs(quotePrice - 1185) < 1e-6)
+  assert.ok(Math.abs(calcRefChangePct(quotePrice, getCoinRefPrice(market, 'mon', base)) - 18.5) < 1e-6)
+  // Legacy candle-based helper keeps returning the stale candle close.
+  assert.equal(getRoomLivePrice(market.rooms.mon, base), base)
+
+  // Countdown phase always reports basePrice.
+  market.rooms.mon.phase = 'countdown'
+  assert.equal(getRoomQuotePrice(market.rooms.mon, base), base)
+})
+
+test('getRoomQuotePrice keeps updating after leaving a detail room subscribed via applyRoomSnapshot', () => {
+  const market = createMarket('테스터')
+  const base = COIN_BY_ID.mon.basePrice
+  const serverNow = 1_700_000_030_000
+  applyRoomSnapshot(
+    market,
+    {
+      coinId: 'mon',
+      roundNum: 1,
+      status: 'active',
+      phase: 'flying',
+      candles: [
+        { time: 0, open: 1000, high: 1120, low: 1000, close: 1120, volume: 12 }
+      ],
+      chat: [],
+      feed: [],
+      liquidations: []
+    },
+    serverNow
+  )
+  market.rooms.mon.mult = 1120 / base
+  assert.ok(Math.abs(getRoomQuotePrice(market.rooms.mon, base) - 1120) < 1e-6)
+
+  // Subsequent ticks subscribe to another coin ('mint'), leaving 'mon' candles stale at 1120.
+  for (const nextPrice of [1240, 960]) {
+    applyMarketTick(
+      market,
+      {
+        coins: market.activeCoins.map(c =>
+          makeSummary(c, c.id === 'mon' ? { price: nextPrice, dailyOpen: 1000 } : {})
+        ),
+        activeEvent: null,
+        hanRiverQueue: 0,
+        subscribedCoinId: 'mint',
+        roomCandles: [{ time: 2, open: 1000, high: 1010, low: 990, close: 1005, volume: 3 }],
+        roomFeed: [],
+        roomLiquidations: []
+      },
+      serverNow + nextPrice
+    )
+    assert.ok(Math.abs(getRoomQuotePrice(market.rooms.mon, base) - nextPrice) < 1e-6)
+    assert.equal(getRoomLivePrice(market.rooms.mon, base), 1120)
+  }
 })

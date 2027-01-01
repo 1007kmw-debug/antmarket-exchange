@@ -1,7 +1,7 @@
 import { type MarketState } from '../engine'
 import { formatPriceBean, formatSignedPercent } from '../currency'
 import { calcRefChangePct, getCoinRefPrice } from '../dailyOpen'
-import { getRoomLivePrice } from '../chartUtils'
+import { getRoomQuotePrice } from '../chartUtils'
 import { AssetBadge, StarIcon } from '../Icons'
 import { BottomSheet, ModalHeader } from './BottomSheet'
 
@@ -40,7 +40,7 @@ export function SwitcherSheet({
             const pos = m.player.positions[coin.id]
             const isDelisted = room.status === 'delisted'
             const refPrice = getCoinRefPrice(m, coin.id, coin.basePrice)
-            const lp = isDelisted ? 0 : getRoomLivePrice(room, coin.basePrice)
+            const lp = isDelisted ? 0 : getRoomQuotePrice(room, coin.basePrice)
             const pct = isDelisted ? -100 : calcRefChangePct(lp, refPrice)
             const leftSec = Math.max(0, Math.ceil((room.relistAt ?? m.nowSec) - m.nowSec))
             return (

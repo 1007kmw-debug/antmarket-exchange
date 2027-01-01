@@ -3,7 +3,7 @@ import { type CoinDef } from '../coins'
 import { COPY } from '../copy'
 import { calcPositionValue, type Position, type RoomState, type TradeSide } from '../engine'
 import { formatBean, formatPriceBean, formatSignedPercent } from '../currency'
-import { getRoomLivePrice } from '../chartUtils'
+import { getRoomQuotePrice } from '../chartUtils'
 import { TargetOrderIcon } from '../Icons'
 import { formatSignedBean } from '../uiFormat'
 import { BottomSheet, SheetCloseButton, SheetTitle } from './BottomSheet'
@@ -35,7 +35,7 @@ export function ManageSheet({
   openOrderSheet,
   onClose
 }: Props) {
-  const curPrice = displayedPrice ?? getRoomLivePrice(selectedRoom, selectedCoin.basePrice)
+  const curPrice = displayedPrice ?? getRoomQuotePrice(selectedRoom, selectedCoin.basePrice)
   const liveVal = calcPositionValue(
     selectedPos,
     displayedPrice == null ? selectedRoom.mult : curPrice / selectedCoin.basePrice

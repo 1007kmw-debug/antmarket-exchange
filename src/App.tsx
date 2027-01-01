@@ -35,7 +35,7 @@ import { calcRefChangePct, getCoinRefPrice, hasMarketDailyOpen } from './dailyOp
 import { MarketAudio } from './audio'
 import type { ChartTheme } from './ChartCanvas'
 import { type TimeframeSec } from './chartTimeframe'
-import { computeNavGlassVars, getRoomLivePrice } from './chartUtils'
+import { computeNavGlassVars, getRoomQuotePrice } from './chartUtils'
 import { LivePlayback } from './livePlayback'
 import type { MarketBalanceInput } from './marketSummary'
 import {
@@ -1385,7 +1385,7 @@ export function App() {
         const activeDef = activeId ? COIN_BY_ID[activeId] : undefined
         const display = activeRoom ? playback.sample(activeRoom, now) : undefined
         if (activeId && activeRoom && activeDef && activeRoom.status === 'active' && activeRoom.phase === 'flying') {
-          const lp = display?.price ?? getRoomLivePrice(activeRoom, activeDef.basePrice)
+          const lp = display?.price ?? getRoomQuotePrice(activeRoom, activeDef.basePrice)
           const formatted = formatPriceBean(lp)
           const refPrice = getCoinRefPrice(m, activeId, activeDef.basePrice)
           const refLabel = hasMarketDailyOpen(m, activeId) ? '오전 9시 대비' : '기준가 대비'
@@ -1419,7 +1419,7 @@ export function App() {
           if (hasConnectedServerRef.current) {
             const srvPos = serverPositionsRef.current.find(p => p.coinId === activeId)
             if (srvPos && activeDef) {
-              const markPrice = display?.price ?? getRoomLivePrice(activeRoom, activeDef.basePrice)
+              const markPrice = display?.price ?? getRoomQuotePrice(activeRoom, activeDef.basePrice)
               const { pnl: livePnl } = calcServerPositionPnl(srvPos, markPrice)
               const roundedPnl = Math.round(livePnl)
               closeBtnPnlRef.current.textContent = formatSignedBean(livePnl)
@@ -1698,7 +1698,7 @@ export function App() {
     const prevPos = m.player.positions[coinId]
     if (!coin || !room || !prevPos) return
     const prevAvg = prevPos.avgEntryPrice
-    const curPrice = getRoomLivePrice(room, coin.basePrice)
+    const curPrice = getRoomQuotePrice(room, coin.basePrice)
     const ev = enterPosition(m, coinId, side, addRatio)
     if (!ev) {
       showToast(`보유 ${CURRENCY_UNIT}이 부족합니다`)
@@ -2532,7 +2532,7 @@ export function App() {
               </button>
             </div>
             {(() => {
-              const livePrice = displayedPrice ?? getRoomLivePrice(selectedRoom, selectedCoin.basePrice)
+              const livePrice = displayedPrice ?? getRoomQuotePrice(selectedRoom, selectedCoin.basePrice)
               const refPrice = getCoinRefPrice(m, selectedCoin.id, selectedCoin.basePrice)
               const refLabel = hasMarketDailyOpen(m, selectedCoin.id) ? '오전 9시 대비' : '기준가 대비'
               const diff = livePrice - refPrice
