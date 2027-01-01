@@ -7,6 +7,8 @@ import { parsePortfolioUpdate } from '../src/marketSync.ts'
 import { formatPortfolioFeedback } from '../src/tradingAdapter.ts'
 import { createFixture } from './hubFixture.mjs'
 import { claimReward } from '../worker/missions.ts'
+import worker from '../worker/index.ts'
+import { ApiError, claimServerMission } from '../src/api.ts'
 
 const base = COIN_BY_ID.mon.basePrice
 const fixture = t => createFixture(t, { random: () => 0.5 })
@@ -29,6 +31,42 @@ async function trader(fx) {
     close: (mode = 'all', idempotencyKey) => call('orders/close','POST',{ coinId:'mon',mode,idempotencyKey })
   }
 }
+
+test('client claim URLs preserve all mission IDs through the Worker and MarketHub with a zero-byte POST', async t => {
+  const fx = fixture(t)
+  const a = await trader(fx)
+  const { dayKey, missions } = await a.list()
+  const complete = fx.sql.prepare(`INSERT INTO user_daily_missions
+    (user_id,day_key,mission_id,progress,target,completed_at,reward_beans,updated_at)
+    VALUES(?,?,?,?,?,?,?,?)`)
+  for (const m of missions) {
+    complete.run(a.internalId, dayKey, m.id, m.target, m.target, fx.getNow(), m.rewardBeans, fx.getNow())
+  }
+  const env = {
+    DB: fx.DB,
+    MARKET_HUB: {
+      idFromName: name => name,
+      get: () => ({ fetch: (url, init) => fx.hub.fetch(new Request(url, init)) })
+    }
+  }
+  t.mock.method(globalThis, 'fetch', (path, init) => {
+    // workerd exposes a zero-length POST as a readable stream even without a client body.
+    const request = new Request(new URL(path, 'https://localhost'), { ...init, body: init.body ?? '' })
+    request.headers.set('cookie', a.cookie)
+    return worker.fetch(request, env)
+  })
+  const ids = ['sl_set', 'scale_in', 'win_streak_3', 'delist_survive']
+  for (const id of ids) {
+    const result = await claimServerMission(id)
+    assert.equal(result.missionId, id)
+    assert.equal(result.alreadyClaimed, false)
+  }
+  await assert.rejects(claimServerMission('sl_unknown'), err =>
+    err instanceof ApiError && err.status === 400 && err.message === '미션을 확인해 주세요.')
+  assert.deepEqual(fetch.mock.calls.map(({ arguments: [path, init] }) => [init.method, path]),
+    [...ids, 'sl_unknown'].map(id => ['POST', '/api/missions/' + id + '/claim']))
+  assert.equal((await a.list()).claimedCount, 4)
+})
 
 test('0004 preserves rowids, all ledger values, keys, foreign key and seed trigger', t => {
   const db = new DatabaseSync(':memory:')

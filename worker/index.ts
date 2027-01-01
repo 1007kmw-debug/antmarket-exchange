@@ -277,7 +277,8 @@ export default {
         if (!user) return json({ error: 'Session required' }, 401)
         if (!env.MARKET_HUB) return json({ error: 'MarketHub unavailable' }, 503)
         const hub = env.MARKET_HUB.get(env.MARKET_HUB.idFromName(HUB_INSTANCE_NAME))
-        const body = request.body ? await request.text() : undefined
+        // workerd can expose an empty POST as a stream. MarketHub parses any body as JSON.
+        const body = request.body ? (await request.text()) || undefined : undefined
         if (body && body.length > 4096) return json({ error: 'Invalid payload' }, 413)
         return await hub.fetch('https://market-hub' + url.pathname, {
           method: request.method, headers: { 'x-antmarket-user-id': user.id }, body
