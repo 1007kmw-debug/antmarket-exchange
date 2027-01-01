@@ -1,17 +1,32 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AssetBadge, WaveBoltIcon } from '../Icons'
 import { formatPriceBean, formatSignedPercent } from '../currency'
 import type { MarketState } from '../engine'
 import {
-  beastIndex, marketQuotes, sortTiles,
-  type BigMove, type MapSort, type Quote, type ThemeFilter
+  INITIAL_MAP_ORDER,
+  beastIndex,
+  marketQuotes,
+  reconcilePinnedIds,
+  refreshMapSort,
+  resolveMapTiles,
+  selectMapSort,
+  type BigMove,
+  type MapOrderState,
+  type MapSort,
+  type Quote,
+  type ThemeFilter
 } from '../homeMarket'
 
 const themes: [ThemeFilter, string][] = [
   ['all', '전체'], ['semi', '반도체·AI'], ['bigtech', '빅테크·모빌'],
   ['platform', '국내 플랫폼'], ['crypto', '디지털자산'], ['ultra', '초고위험']
 ]
-const sorts: [MapSort, string][] = [['range', '변동폭'], ['rise', '상승률'], ['fall', '하락률']]
+const sorts: [MapSort, string][] = [
+  ['default', '기본순'],
+  ['range', '변동폭'],
+  ['rise', '상승률'],
+  ['fall', '하락률']
+]
 const clock = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit'
 })
@@ -30,9 +45,17 @@ type Open = (id: string) => void
 
 function HeatMap({ quotes, open }: { quotes: Quote[], open: Open }) {
   const [theme, setTheme] = useState<ThemeFilter>('all')
-  const [sort, setSort] = useState<MapSort>('range')
+  const [order, setOrder] = useState<MapOrderState>(INITIAL_MAP_ORDER)
   const [expanded, expand] = useState(false)
-  const tiles = sortTiles(quotes, theme, sort)
+  const rosterKey = quotes.map(q => q.coin.id).sort().join(',')
+  useEffect(() => {
+    setOrder(prev => {
+      if (prev.sort === 'default') return prev
+      const nextPinned = reconcilePinnedIds(quotes, prev.sort, prev.pinnedIds)
+      return nextPinned === prev.pinnedIds ? prev : { ...prev, pinnedIds: nextPinned }
+    })
+  }, [rosterKey])
+  const tiles = resolveMapTiles(quotes, theme, order.sort, order.pinnedIds)
   const visible = expanded ? tiles : tiles.slice(0, 8)
   return <section data-tour-id="heat" className="section-card heat-map">
     <h3>종목 지도 <small>{tiles.length}종</small></h3>
@@ -41,13 +64,16 @@ function HeatMap({ quotes, open }: { quotes: Quote[], open: Open }) {
         onClick={() => { setTheme(id); expand(false) }}>{name}</button>)}
     </div>
     <div className="map-sorts" role="group" aria-label="종목 정렬">
-      {sorts.map(([id, name]) => <button data-tour-demo key={id} aria-pressed={id === sort}
-        onClick={() => setSort(id)}>{name}</button>)}
+      {sorts.map(([id, name]) => <button data-tour-demo key={id} aria-pressed={id === order.sort}
+        onClick={() => setOrder(selectMapSort(quotes, id))}>{name}</button>)}
+      {order.sort !== 'default' && <button type="button" data-tour-demo className="map-refresh"
+        aria-label="현재 시세로 다시 정렬" title="현재 시세로 다시 정렬"
+        onClick={() => setOrder(prev => refreshMapSort(prev, quotes))}>↻</button>}
     </div>
     <div className="heat-grid">
       {visible.map(({ coin, pct, halted }) =>
         <button data-tour-demo className="heat-tile" key={coin.id} onClick={() => open(coin.id)}
-          style={{ background: tileColor(halted ? 0 : pct) }}>
+          style={{ backgroundColor: tileColor(halted ? 0 : pct) }}>
           <AssetBadge coin={coin} size={21}/>
           <span>{coin.name}</span>
           <b>{halted ? '거래 정지' : formatSignedPercent(pct)}</b>

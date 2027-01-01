@@ -40,22 +40,24 @@ import type { MarketBalanceInput } from './marketSummary'
 import {
   ApiError,
   blockUser,
+  bootstrapGuestSession,
   claimServerMission,
   closeOrder,
   connectMarketSocket,
-  createGuestSession,
   fetchBlocks,
   fetchMe,
   fetchMissions,
   fetchPortfolio,
   fetchRoomChat,
   openOrder,
+  reissueGuestSession,
   reportMessage,
   requestWalletRescue,
   syncTraderScore,
   unblockUser,
   updatePositionTpSl,
   updateProfile,
+  type Account,
   type ChatMessageDto,
   type MarketSocketClient,
   type MissionsResponse,
@@ -258,6 +260,12 @@ function loadStorage(key: string): string {
 function saveStorage(key: string, val: string) {
   try {
     localStorage.setItem(key, val)
+  } catch {}
+}
+
+function removeStorage(key: string) {
+  try {
+    localStorage.removeItem(key)
   } catch {}
 }
 
@@ -913,6 +921,8 @@ export function App() {
   // Auto guest session & realtime WebSocket connection (gracefully falls back to local sim)
   useEffect(() => {
     let cancelled = false
+    let recoveringSession = false
+    let runtimeRecoveryUsed = false
 
     const applyBlockedSet = (ids: string[]) => {
       const next = new Set(ids)
@@ -920,26 +930,7 @@ export function App() {
       setBlockedIds(next)
     }
 
-    const bootstrap = async () => {
-      let account = null
-      try {
-        account = await fetchMe()
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) {
-          try {
-            const storedGuestId = loadStorage(GUEST_ID_KEY) || undefined
-            const session = await createGuestSession(storedGuestId)
-            saveStorage(GUEST_ID_KEY, session.guestId)
-            account = session
-          } catch {
-            return
-          }
-        } else {
-          return
-        }
-      }
-      if (cancelled || !account) return
-
+    const startAccountSession = (account: Account) => {
       myPublicIdRef.current = account.publicId
       setMyPublicId(account.publicId)
       const cleanedNick = sanitizeNickname(account.nickname, '익명개미')
@@ -967,14 +958,16 @@ export function App() {
             })
             setTick(v => (v + 1) % 1_000_000)
           })
-          .catch(() => {
+          .catch(err => {
             fetchedPortfolioEpochRef.current = -1
+            if (err instanceof ApiError && err.status === 401) void recoverAfter401()
           })
       }
 
       const client = connectMarketSocket({
         onOpen: () => {
-          if (cancelled) return
+          if (cancelled || socketRef.current !== client) return
+          runtimeRecoveryUsed = false
           playback.reset()
           if (!hasConnectedServerRef.current) moveLog.current = new MoveLog()
           hasConnectedServerRef.current = true
@@ -990,8 +983,8 @@ export function App() {
           fetchPortfolioOnceForEpoch()
           void refreshMissions(true)
         },
-        onClose: () => {
-          if (cancelled) return
+        onClose: event => {
+          if (cancelled || socketRef.current !== client) return
           playback.reset()
           if (hasConnectedServerRef.current) {
             // Stay in server-authoritative mode while reconnecting so local engine never takes over.
@@ -1006,9 +999,10 @@ export function App() {
             setWsMode('local')
             syncMissionDay()
           }
+          if (event.code !== 1000) void recoverAfter401()
         },
         onMessage: msg => {
-          if (cancelled) return
+          if (cancelled || socketRef.current !== client) return
           const offset = msg.serverTime - Date.now()
           serverOffsetMsRef.current = offset
           setServerOffsetMs(offset)
@@ -1043,6 +1037,7 @@ export function App() {
           }
 
           if (msg.type === 'session.ready') {
+            runtimeRecoveryUsed = false
             hasConnectedServerRef.current = true
             wsConnectedRef.current = true
             connStateRef.current = 'live'
@@ -1156,6 +1151,55 @@ export function App() {
         }
       })
       socketRef.current = client
+    }
+
+    const recoverAfter401 = async () => {
+      if (cancelled || recoveringSession || runtimeRecoveryUsed) return
+      recoveringSession = true
+      try {
+        let expired = false
+        try {
+          await fetchMe()
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            expired = true
+          } else {
+            return
+          }
+        }
+        if (!expired || cancelled) return
+        runtimeRecoveryUsed = true
+        const oldSocket = socketRef.current
+        socketRef.current = null
+        oldSocket?.close(1000, 'Session expired')
+        const session = await reissueGuestSession({
+          clearGuestId: () => removeStorage(GUEST_ID_KEY),
+          saveGuestId: id => saveStorage(GUEST_ID_KEY, id)
+        })
+        if (cancelled) return
+        walletVersionRef.current = null
+        fetchedPortfolioEpochRef.current = -1
+        serverWalletRef.current = null
+        serverPositionsRef.current = []
+        setServerWallet(null)
+        setServerPositions([])
+        setServerRecentTrades([])
+        startAccountSession(session)
+      } catch {
+        if (!cancelled && !hasConnectedServerRef.current) syncMissionDay()
+      } finally {
+        recoveringSession = false
+      }
+    }
+
+    const bootstrap = async () => {
+      const result = await bootstrapGuestSession({
+        clearGuestId: () => removeStorage(GUEST_ID_KEY),
+        saveGuestId: id => saveStorage(GUEST_ID_KEY, id)
+      })
+      if (cancelled || !result) return
+      if (result.recovered) runtimeRecoveryUsed = true
+      startAccountSession(result.account)
     }
 
     void bootstrap().then(() => {

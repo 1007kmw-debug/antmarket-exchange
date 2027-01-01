@@ -1,8 +1,9 @@
-import type { CoinDef, CoinTheme } from './coins.ts'
+import { COIN_POOL, type CoinDef, type CoinTheme } from './coins.ts'
 import type { MarketState } from './engine.ts'
 
 export type ThemeFilter = 'all' | CoinTheme | 'ultra'
-export type MapSort = 'range' | 'rise' | 'fall'
+export type MapSort = 'default' | 'range' | 'rise' | 'fall'
+const CATALOG_ORDER = new Map(COIN_POOL.map((coin, index) => [coin.id, index]))
 export type Quote = {
   coin: CoinDef
   price: number
@@ -47,8 +48,77 @@ export function marketQuotes(m: MarketState): Quote[] {
 export function sortTiles(quotes: Quote[], theme: ThemeFilter, sort: MapSort) {
   const filtered = quotes.filter(({ coin }) => theme === 'all' ||
     (theme === 'ultra' ? coin.delistable : coin.theme === theme))
+  if (sort === 'default') {
+    return filtered.sort(
+      (a, b) =>
+        Number(a.halted) - Number(b.halted) ||
+        (CATALOG_ORDER.get(a.coin.id) ?? Infinity) - (CATALOG_ORDER.get(b.coin.id) ?? Infinity)
+    )
+  }
   const rank = (pct: number) => sort === 'range' ? Math.abs(pct) : sort === 'rise' ? pct : -pct
   return filtered.sort((a, b) => Number(a.halted) - Number(b.halted) || rank(b.pct) - rank(a.pct))
+}
+
+export type MapOrderState = {
+  sort: MapSort
+  pinnedIds: string[] | null
+}
+
+export const INITIAL_MAP_ORDER: MapOrderState = { sort: 'default', pinnedIds: null }
+
+export function snapshotTileOrder(quotes: Quote[], sort: Exclude<MapSort, 'default'>): string[] {
+  return sortTiles(quotes, 'all', sort).map(q => q.coin.id)
+}
+
+export function selectMapSort(quotes: Quote[], nextSort: MapSort): MapOrderState {
+  if (nextSort === 'default') return INITIAL_MAP_ORDER
+  return { sort: nextSort, pinnedIds: snapshotTileOrder(quotes, nextSort) }
+}
+
+export function refreshMapSort(state: MapOrderState, quotes: Quote[]): MapOrderState {
+  if (state.sort === 'default') return state
+  return { sort: state.sort, pinnedIds: snapshotTileOrder(quotes, state.sort) }
+}
+
+export function reconcilePinnedIds(
+  quotes: Quote[],
+  sort: MapSort,
+  pinnedIds: readonly string[] | null
+): string[] | null {
+  if (sort === 'default') return null
+  if (!pinnedIds) return snapshotTileOrder(quotes, sort)
+  const liveIds = new Set(quotes.map(q => q.coin.id))
+  const kept = pinnedIds.filter(id => liveIds.has(id))
+  const seen = new Set(kept)
+  const added = quotes.filter(q => !seen.has(q.coin.id))
+  if (kept.length === pinnedIds.length && added.length === 0) {
+    return pinnedIds as string[]
+  }
+  const sortedAdded = added.length ? sortTiles(added, 'all', sort).map(q => q.coin.id) : []
+  return [...kept, ...sortedAdded]
+}
+
+export function resolveMapTiles(
+  quotes: Quote[],
+  theme: ThemeFilter,
+  sort: MapSort,
+  pinnedIds: readonly string[] | null
+): Quote[] {
+  if (sort === 'default' || !pinnedIds) return sortTiles(quotes, theme, sort)
+  const filtered = quotes.filter(({ coin }) => theme === 'all' ||
+    (theme === 'ultra' ? coin.delistable : coin.theme === theme))
+  const byId = new Map(filtered.map(q => [q.coin.id, q]))
+  const pinned: Quote[] = []
+  const seen = new Set<string>()
+  for (const id of pinnedIds) {
+    const q = byId.get(id)
+    if (q) {
+      pinned.push(q)
+      seen.add(id)
+    }
+  }
+  const added = filtered.filter(q => !seen.has(q.coin.id))
+  return added.length ? [...pinned, ...sortTiles(added, theme, sort)] : pinned
 }
 
 export function beastIndex(quotes: Pick<Quote, 'pct' | 'volatility'>[]) {

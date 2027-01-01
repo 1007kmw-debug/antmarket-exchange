@@ -1,4 +1,5 @@
-import { apiBase, authHeaders, marketSocket, rememberSession, restoreSession, wsBase } from './aitBridge.ts'
+import { apiBase, authHeaders, clearSession, marketSocket, rememberSession, restoreSession, wsBase } from './aitBridge.ts'
+export { clearSession as clearStoredSession }
 import {
   kstTodayKey,
   summarizeTraders,
@@ -237,13 +238,57 @@ export const updatePositionTpSl = (coinId: string, patch: TpSlPatch) =>
 export const requestWalletRescue = (idempotencyKey?: string) =>
   requestApi<PortfolioUpdatePayload>('/wallet/rescue', 'POST', { idempotencyKey })
 export async function createGuestSession(guestId?: string) {
-  const session = await requestApi<GuestSession>('/session/guest', 'POST', { guestId })
+  const session = await requestApi<GuestSession>('/session/guest', 'POST', guestId ? { guestId } : {})
   await rememberSession(session.sessionToken)
   return session
 }
 export async function fetchMe() {
   await restoreSession()
   return requestApi<Account>('/me')
+}
+
+export type SessionRecoveryDeps = {
+  fetchMe?: () => Promise<Account>
+  createGuestSession?: (guestId?: string) => Promise<GuestSession>
+  clearSession?: () => Promise<void>
+  clearGuestId?: () => void
+  saveGuestId?: (guestId: string) => void
+}
+
+export type BootstrapSessionResult = {
+  account: Account
+  recovered: boolean
+}
+
+export async function reissueGuestSession(
+  deps: Pick<SessionRecoveryDeps, 'createGuestSession' | 'clearSession' | 'clearGuestId' | 'saveGuestId'> = {}
+): Promise<GuestSession> {
+  const create = deps.createGuestSession ?? createGuestSession
+  const clear = deps.clearSession ?? clearSession
+  await clear()
+  deps.clearGuestId?.()
+  const session = await create(undefined)
+  deps.saveGuestId?.(session.guestId)
+  return session
+}
+
+export async function bootstrapGuestSession(
+  deps: SessionRecoveryDeps = {}
+): Promise<BootstrapSessionResult | null> {
+  const loadMe = deps.fetchMe ?? fetchMe
+  try {
+    const account = await loadMe()
+    return { account, recovered: false }
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.status !== 401) return null
+  }
+  // 1-shot recovery only: clear expired credentials and issue a fresh guest session once.
+  try {
+    const session = await reissueGuestSession(deps)
+    return { account: session, recovered: true }
+  } catch {
+    return null
+  }
 }
 export const updateProfile = (nickname: string) =>
   requestApi<Account>('/me/profile', 'PATCH', { nickname })

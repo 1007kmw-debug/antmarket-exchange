@@ -24,6 +24,14 @@ export async function rememberSession(value: string) {
   token = value
 }
 
+export async function clearSession() {
+  token = null
+  if (!sdk) return
+  try {
+    await (await sdk).Storage.removeItem(sessionKey)
+  } catch {}
+}
+
 export function authHeaders(): Record<string, string> {
   return token ? { authorization: 'Bearer ' + token } : {}
 }

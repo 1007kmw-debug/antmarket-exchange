@@ -19,6 +19,24 @@ export type HubSyncEvent =
   | { type: 'profile.update'; userId: string; nickname: string }
 type User = AuthenticatedUser
 const COOKIE = 'antmarket_session'
+
+function hasSessionCookie(req: Request) {
+  return Boolean(
+    req.headers.get('cookie')?.split(';').map(c => c.trim())
+      .some(c => c.startsWith(COOKIE + '='))
+  )
+}
+
+function clearExpiredCookie(req: Request, response: Response) {
+  if (!req.headers.has('authorization') && hasSessionCookie(req)) {
+    const secure = new URL(req.url).protocol === 'https:' ? '; Secure' : ''
+    response.headers.set(
+      'Set-Cookie',
+      `${COOKIE}=; Path=/api; HttpOnly; SameSite=Lax; Max-Age=0${secure}`
+    )
+  }
+  return response
+}
 const TTL = 30 * 24 * 60 * 60
 const ID = /^[A-Za-z0-9_-]{1,128}$/
 const encoder = new TextEncoder()
@@ -213,10 +231,10 @@ export async function accountRoute(
   const digest = token ? await hash(token) : null
   const user = digest ? await authenticated(db, digest) : null
   if (route === 'POST /api/session/guest') {
-    if (!user && (token || req.headers.has('authorization'))) return json({ error: 'Session expired' }, 401)
+    if (!user && (token || req.headers.has('authorization'))) return clearExpiredCookie(req, json({ error: 'Session expired' }, 401))
     return issueGuest(req, db, mode, json, user, digest)
   }
-  if (!user) return json({ error: 'Session required' }, 401)
+  if (!user) return clearExpiredCookie(req, json({ error: 'Session required' }, 401))
   if (route === 'GET /api/me') return json(profile(user, mode))
 
   const now = new Date().toISOString()

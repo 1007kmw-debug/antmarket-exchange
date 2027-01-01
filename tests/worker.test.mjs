@@ -145,3 +145,25 @@ test('reports check message, reason and uniqueness per reporter', async t => {
   assert.equal((await report(b, 'spam')).status, 201)
   assert.equal(sql.prepare('SELECT count(*) AS n FROM chat_reports').get().n, 2)
 })
+
+test('expired or deleted session cookie is cleared on 401 while bearer auth sets no cookie', async t => {
+  const { send, guest, sql } = fixture(t)
+  const a = await guest()
+  sql.exec('DELETE FROM sessions; DELETE FROM wallets; DELETE FROM users;')
+
+  const meRes = await send('me', 'GET', a.cookie)
+  assert.equal(meRes.status, 401)
+  assert.match(meRes.headers.get('set-cookie') ?? '', /^antmarket_session=; Path=\/api; HttpOnly; SameSite=Lax; Max-Age=0; Secure$/)
+
+  const guestRes = await send('session/guest', 'POST', a.cookie, {})
+  assert.equal(guestRes.status, 401)
+  assert.match(guestRes.headers.get('set-cookie') ?? '', /^antmarket_session=; Path=\/api; HttpOnly; SameSite=Lax; Max-Age=0; Secure$/)
+
+  const reissued = await guest()
+  assert.notEqual(reissued.publicId, a.publicId)
+  assert.equal((await send('me', 'GET', reissued.cookie)).status, 200)
+
+  const bearerRes = await send('me', 'GET', a.cookie, undefined, { authorization: 'Bearer ' + a.sessionToken })
+  assert.equal(bearerRes.status, 401)
+  assert.equal(bearerRes.headers.get('set-cookie'), null)
+})
