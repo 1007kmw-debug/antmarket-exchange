@@ -42,6 +42,7 @@ export function useLeagueRead<T>(path: string | null, revision: number, interval
 
 export function useLeague(live: boolean, page: string, offset: number, toast: (msg: string) => void) {
   const [scope, select] = useState(0)
+  const [period, changePeriod] = useState(0)
   const [revision, update] = useState(0)
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
@@ -68,7 +69,7 @@ export function useLeague(live: boolean, page: string, offset: number, toast: (m
   }
   const message = !live ? '실시간 연결을 기다리고 있어요.' :
     contest?.failed || duel?.failed ? '잠시 후 다시 불러올게요.' : '기록을 불러오는 중이에요.'
-  return { scope, select, now, busy, revision, post, live, toast, message, contest: contest?.data, duel: duel?.data }
+  return { scope, select, period, changePeriod, now, busy, revision, post, live, toast, message, contest: contest?.data, duel: duel?.data }
 }
 export type LeagueUI = ReturnType<typeof useLeague>
 

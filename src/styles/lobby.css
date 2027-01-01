@@ -128,9 +128,28 @@ button.pair { text-align: left; }
 .month { margin: 14px 0; }
 .month button { font-size: 19px; min-height: 34px; }
 .month button:disabled, .quest button:disabled { opacity: .55; }
-.calendar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; text-align: center; }
-.calendar button { height: 36px; font-size: 12px; border-radius: 10px; }
-.calendar button:disabled { color: var(--muted); }
+.calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; }
+.calendar button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+  padding: 7px 0 0;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 15px;
+  container-type: inline-size;
+}
+.calendar button span { color: var(--text-2); }
+.calendar button b {
+  white-space: nowrap;
+  font-size: 10px;
+  font-size: min(10.5px, 23cqi);
+  font-weight: 800;
+  letter-spacing: -.04em;
+}
+.calendar button:disabled span { color: var(--muted); }
 .calendar .gain { color: var(--up-text); background: var(--up-soft); }
 .calendar .loss { color: var(--down-text); background: var(--down-soft); }
 .calendar .flat { background: var(--pill); }

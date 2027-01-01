@@ -3,6 +3,21 @@ import { kstTodayKey } from '../leaderboard'
 import { formatSignedBean } from '../uiFormat'
 import { Segments } from './Lobby'
 
+const pnlUnits = [[1, ''], [1e3, '천'], [1e4, '만'], [1e8, '억'], [1e12, '조'], [1e16, '경']] as const
+
+function compactPnl(value: number) {
+  const amount = Math.abs(Math.round(value))
+  if (!amount) return '0'
+  for (const [i, [scale, unit]] of pnlUnits.entries()) {
+    const n = amount / scale
+    const rounded = n < 10 ? Math.round(n * 10) / 10 : Math.round(n)
+    // Promote rounded boundaries too, so 9,999 reads as 1만 instead of 10천.
+    if (rounded * scale >= (pnlUnits[i + 1]?.[0] ?? Infinity)) continue
+    return (value > 0 ? '+' : '-') + rounded + unit
+  }
+  return formatSignedBean(value)
+}
+
 export function ProfitHistory({ days, live }: { days: Map<string, number>, live: boolean }) {
   const [view, setView] = useState(0)
   const [offset, setOffset] = useState(0)
@@ -35,9 +50,11 @@ export function ProfitHistory({ days, live }: { days: Map<string, number>, live:
       {dates.map((d, i) => {
         const pnl = days.get(d)
         return <button key={d} style={i ? undefined : { gridColumnStart: first.getUTCDay() + 1 }}
+          aria-label={pnl == null ? undefined : (i + 1) + '일 ' + formatSignedBean(pnl)}
           disabled={pnl == null} aria-pressed={focus === d} onClick={() => select(d)}
           className={pnl == null ? '' : pnl > 0 ? 'gain' : pnl < 0 ? 'loss' : 'flat'}>
-          {i + 1}
+          <span>{i + 1}</span>
+          {pnl != null && <b>{compactPnl(pnl)}</b>}
         </button>
       })}
     </div> : focus && <>

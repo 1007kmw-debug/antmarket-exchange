@@ -32,8 +32,7 @@ function Podium({ rows, metric }: { rows: Standing[]; metric: number }) {
 }
 
 export function RankingTab({ league, openDuel }: { league: LeagueUI; openDuel: () => void }) {
-  const { scope, select, contest, duel, live, now } = league
-  const [period, changePeriod] = useState(scope === 1 ? 1 : scope === 2 ? 2 : 0)
+  const { scope, select, period, changePeriod, contest, duel, live, now } = league
   const [metric, changeMetric] = useState(0)
   const path = '/rankings?scope=' + scopes[scope] + '&period=' + periods[period] + '&metric=' + metrics[metric]
   const result = useLeagueRead<Board>(live ? path : null, league.revision)
@@ -43,10 +42,7 @@ export function RankingTab({ league, openDuel }: { league: LeagueUI; openDuel: (
   return <>
     <div className="league-filters">
       <div className={contest && !contest.joined ? 'contest-dot' : ''}>
-        <Segments labels={['전체 순위', '대회', '친구']} selected={scope} change={i => {
-          select(i)
-          changePeriod(i === 1 ? 1 : i === 2 ? 2 : 0)
-        }}/>
+        <Segments labels={['전체 순위', '대회', '친구']} selected={scope} change={select}/>
       </div>
       <Segments labels={['오늘', '이번 달', '누적']} selected={period} change={changePeriod}/>
       <Segments labels={['수익률', '수익콩', '예측', '총자산']} selected={metric} change={changeMetric}/>

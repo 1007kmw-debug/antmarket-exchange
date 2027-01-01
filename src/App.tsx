@@ -2208,6 +2208,16 @@ export function App() {
         </div>
       </header>
 
+      {shouldShowFloatingRescueChip({
+        isBankrupt: isBankruptNow,
+        rescueModalOpen: rescueOpen,
+        hasLiquidationPopup: !!liquidationNotice
+      }) && (
+        <button type="button" className="rescue-banner" onClick={openRescueModal}>
+          잔고 부족 · 복구하기
+        </button>
+      )}
+
       {/* Settings Floating Popover (keeps bottom navbar visible for live preview) */}
       {settingsOpen && (
         <>
@@ -2326,15 +2336,9 @@ export function App() {
         </div>
       )}
 
-      {/* Non-Blocking Floating Liquidation Popup & Rescue Chip */}
-      {(liquidationNotice ||
-        shouldShowFloatingRescueChip({
-          isBankrupt: isBankruptNow,
-          rescueModalOpen: rescueOpen,
-          hasLiquidationPopup: !!liquidationNotice
-        })) && (
+      {liquidationNotice && (
         <div className="liq-float-wrap" aria-live="polite">
-          {liquidationNotice && (() => {
+          {(() => {
             const { headline, subline } = formatLiquidationNoticeText(liquidationNotice)
             return (
               <div className="liq-popup-card" role="status">
@@ -2390,20 +2394,6 @@ export function App() {
               </div>
             )
           })()}
-
-          {shouldShowFloatingRescueChip({
-            isBankrupt: isBankruptNow,
-            rescueModalOpen: rescueOpen,
-            hasLiquidationPopup: !!liquidationNotice
-          }) && (
-            <button
-              type="button"
-              className="rescue-float-chip"
-              onClick={openRescueModal}
-            >
-              잔고 부족 · 복구하기
-            </button>
-          )}
         </div>
       )}
 
