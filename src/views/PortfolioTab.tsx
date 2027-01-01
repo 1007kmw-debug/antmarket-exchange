@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useState, type ComponentProps } from 'react'
+import { AccountLinks } from './LeagueCards'
 import { kstTodayKey } from '../leaderboard'
 import type { MarketBalanceInput } from '../marketSummary'
 import { Segments } from './Lobby'
@@ -27,7 +28,7 @@ type Props = {
   serverRecentTrades?: TradeReceiptDto[]
   openRoom: (coinId: string) => void
   openAccount: () => void
-  showToast: (msg:string)=>void
+  links: Omit<ComponentProps<typeof AccountLinks>, 'account' | 'hidden'>
 }
 
 export function PortfolioTab({
@@ -39,7 +40,7 @@ export function PortfolioTab({
   serverRecentTrades = [],
   openRoom,
   openAccount,
-  showToast
+  links
 }: Props) {
   const [hidden, hide] = useState(false)
   const [segment, setSegment] = useState(0)
@@ -68,12 +69,7 @@ export function PortfolioTab({
   const progress = next ? (activity - milestones[level]) / (next - milestones[level]) : 1
   return (
     <>
-      <div className="accounts">
-        {['기본 계좌', '대회', '친구 대결'].map((name, i) =>
-          <button key={name} aria-pressed={!i} onClick={() => i ? showToast(name + ' 계좌는 준비 중이에요') : openAccount()}>
-            {name}
-          </button>)}
-      </div>
+      <AccountLinks {...links} account={openAccount} hidden={hidden}/>
       <section className="section-card vault">
         <div className="pair">
           <strong>{m.player.nickname} · 총자산</strong>

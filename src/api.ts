@@ -208,7 +208,7 @@ export class ApiError extends Error {
   }
 }
 
-async function requestApi<T>(path: string, method = 'GET', data?: object): Promise<T> {
+export async function requestApi<T>(path: string, method = 'GET', data?: object): Promise<T> {
   const response = await fetch(apiBase + '/api' + path, {
     method,
     credentials: 'same-origin',

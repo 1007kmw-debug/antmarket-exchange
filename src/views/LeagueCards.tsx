@@ -1,0 +1,162 @@
+import { useState } from 'react'
+import { formatBean, formatPriceBean } from '../currency'
+import type { MarketState } from '../engine'
+import { TrophyNavIcon, WaveBoltIcon } from '../Icons'
+import { rate, timeLeft, useLeagueRead, type LeagueUI, type Prediction, type Referral } from '../leagueApi'
+import { BottomSheet } from '../sheets/BottomSheet'
+import { formatSignedBean } from '../uiFormat'
+import { Segments } from './Lobby'
+
+type Props = { league: LeagueUI }
+type Links = Props & { rank: (scope: number) => void; openDuel: () => void }
+
+function CodeBox({ code, league }: Props & { code: string }) {
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code)
+      league.toast('코드를 복사했어요.')
+    } catch { league.toast('코드를 길게 눌러 복사해 주세요.') }
+  }
+  return <div className="league-code pair"><b>{code}</b><button onClick={copy}>복사</button></div>
+}
+
+function CodeInput({ league, duel, done }: Props & { duel?: boolean; done?: () => void }) {
+  const [code, change] = useState('')
+  return <form className="league-input" onSubmit={async e => {
+    e.preventDefault()
+    const ok = await league.post(duel ? '/duel/join' : '/referral/redeem', { code },
+      duel ? '24시간 대결을 시작했어요.' : '두 계좌에 초대 보너스가 쌓였어요.')
+    if (ok) { change(''); done?.() }
+  }}>
+    <input aria-label={duel ? '대결 코드' : '초대 코드'} placeholder="코드 6자리" maxLength={6}
+      autoComplete="off" autoCapitalize="characters" value={code}
+      onChange={e => change(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}/>
+    <button className="amber" disabled={league.busy || code.length !== 6 || !league.live}>
+      {duel ? '입장' : '등록'}
+    </button>
+  </form>
+}
+
+export function InviteCards({ league }: Props) {
+  const result = useLeagueRead<Referral>(league.live ? '/referral/me' : null, league.revision, 30000)
+  const invite = result?.data
+  return <>
+    <section className="section-card">
+      <h3>친구 초대</h3>
+      {invite ? <>
+        <p>친구가 내 코드를 등록하면 둘 다 {formatBean(invite.reward)}을 받아요.</p>
+        <CodeBox code={invite.code} league={league}/>
+      </> : <p>{result?.failed ? '초대 코드를 불러오지 못했어요.' : league.message}</p>}
+    </section>
+    <section className="section-card">
+      <h3>초대 코드 넣기</h3>
+      {invite?.redeemed ? <p>초대 보너스를 이미 받았어요.</p> : <>
+        <p>다른 야수의 초대 코드는 한 번만 등록할 수 있어요.</p>
+        <CodeInput league={league}/>
+      </>}
+    </section>
+  </>
+}
+
+export function DuelSheet({ league, close, ranks }: Props & { close: () => void; ranks: () => void }) {
+  const [mode, change] = useState(0)
+  const { duel, now } = league
+  const open = duel && duel.status !== 'none' && duel.status !== 'finished'
+  return <BottomSheet className="duel-sheet" label="친구와 대결하기" onClose={close}>
+    <div className="order-sheet-head"><strong>친구와 대결하기</strong>
+      <button className="order-close-btn" onClick={close}>닫기</button></div>
+    {!duel ? <p>{league.message}</p> : open ? <>
+      <p>{duel.status === 'waiting' ? '이 코드를 친구에게 알려 주세요. 친구가 입장하면 시작해요.' : '수익률 대결 진행 중'}</p>
+      <CodeBox code={duel.code} league={league}/>
+      <p>{duel.status === 'waiting' ? '코드 만료까지' : '대결 종료까지'} {timeLeft(duel.endsAt, now)}</p>
+      <button className="league-cta amber" onClick={ranks}>대결 순위 보기</button>
+    </> : <>
+      <Segments labels={['코드 입장', '만들기']} selected={mode} change={change}/>
+      <p>두 야수가 모인 시점의 총자산으로 24시간 수익률을 겨뤄요. 대결 코드는 하루 동안 유효해요.</p>
+      {mode ? <button className="league-cta amber" disabled={league.busy || !league.live}
+        onClick={() => league.post('/duel/create', {}, '대결 코드를 만들었어요.')}>대결 만들기</button>
+        : <CodeInput duel league={league} done={ranks}/>}
+    </>}
+  </BottomSheet>
+}
+
+export function AccountLinks({ league, rank, openDuel, account, hidden }: Links & { account: () => void; hidden: boolean }) {
+  const [chip, choose] = useState(0)
+  const { contest, duel, now } = league
+  const match = duel && duel.status !== 'none' ? duel : null
+  const stats = chip === 1 ? contest?.stats : match?.status === 'waiting' ? null : match?.stats
+  const heading = chip === 1 ? '월간 대회' : match?.status === 'finished' ? '대결 종료' :
+    match?.status === 'waiting' ? '친구 입장 대기 중' : '친구 대결'
+  const end = chip === 1 ? contest?.endsAt : match?.endsAt
+  return <>
+    <div className="accounts">
+      {['기본 계좌', '대회', '친구 대결'].map((name, i) =>
+        <button key={name} aria-pressed={chip === i} onClick={() => {
+          if (!i && !chip) account()
+          else choose(i)
+        }}>{name}</button>)}
+    </div>
+    {chip > 0 && <section className="section-card league-summary">
+      <div className="pair"><strong>{heading}</strong>{end && <small>{timeLeft(end, now)}</small>}</div>
+      {stats && hidden ? <p>자산을 숨겼어요.</p> : stats ? <>
+        <b className={stats.profit < 0 ? 'color-down' : 'color-up'}>{rate(stats.returnRate)} · {formatSignedBean(stats.profit)}</b>
+        <p>시작 {formatBean(stats.startAsset)} → {formatBean(stats.asset)}</p>
+      </> : <p>{!contest || !duel ? league.message : '기본 계좌의 총자산으로 참여해요.'}</p>}
+      <button className="league-cta amber" onClick={() => chip === 2 && !stats ? openDuel() : rank(chip)}>
+        {stats ? '순위 보기' : chip === 1 ? '대회 보기' : '친구와 대결하기'}
+      </button>
+    </section>}
+  </>
+}
+
+export function LeagueHome({ league, rank, openDuel, market }: Links & { market: MarketState }) {
+  const [folded, fold] = useState(false)
+  const result = useLeagueRead<Prediction>(league.live ? '/prediction/today' : null, league.revision, 4000)
+  const prediction = result?.data
+  const { contest, now, duel } = league
+  const coin = market.activeCoins.find(c => c.id === prediction?.coinId)
+  const room = coin && market.rooms[coin.id]
+  return <>
+    <section className="section-card league-open">
+      <h3><TrophyNavIcon size={18}/> 열린 대회 · 대결</h3>
+      <div className="pair">
+        <div><b>{contest ? Number(contest.month.slice(-2)) + '월 ' : ''}야수왕 대회</b>
+          <p>{contest ? `${contest.participants}명 참가 · 1위 +${formatBean(contest.reward)}` : league.message}</p>
+        </div>
+        <button className="amber" onClick={() => rank(1)}>{contest?.joined ? '순위 보기' : '참가하러 가기'}</button>
+      </div>
+      <button className="pair" onClick={openDuel}><b>친구와 대결하기</b>
+        <span>{duel?.status === 'active' ? '진행 중' : duel?.status === 'waiting' ? '코드 확인' : '코드 입장 · 만들기'} ›</span>
+      </button>
+    </section>
+    <section className="section-card prediction">
+      <button className="pair" aria-expanded={!folded} onClick={() => fold(!folded)}>
+        <strong><WaveBoltIcon size={18}/>오늘의 방향 예측</strong><span>{folded ? '펼치기' : '접기'}</span>
+      </button>
+      {!folded && (prediction ? <>
+        <div className="pair streak"><b>{prediction.streak ? prediction.streak + '일 연속 적중' : '첫 적중 도전'}</b><span>적중 시 +{formatBean(prediction.reward)}</span></div>
+        <div className="pair"><strong>{prediction.name}</strong><b>{timeLeft(prediction.endsAt, now)}</b></div>
+        <div className="pair quote-vote">
+          <span>기준가<b>{formatPriceBean(prediction.reference)}</b></span>
+          <span>현재가<b>{formatPriceBean(coin && room ? coin.basePrice * room.mult : prediction.price)}</b></span>
+        </div>
+        <p>한국 시간 자정에 기준가와 비교해요. 보합은 적중에서 제외돼요. 연속 적중할 때마다 1만 콩씩 늘어 최대 10만 콩을 받아요.</p>
+        <div className="vote-actions">
+          {(['long', 'short'] as const).map((side, i) =>
+            <button key={side} aria-pressed={prediction.choice === side}
+              disabled={!!prediction.choice || league.busy || now >= prediction.endsAt}
+              onClick={() => league.post('/prediction/vote', { side, day: prediction.day }, '오늘의 선택을 기록했어요.')}>
+              {prediction.choice === side ? '✓ ' : ''}{i ? '하락 (숏)' : '상승 (롱)'}
+            </button>)}
+        </div>
+        <div className="vote-meter"><i style={{ width: prediction.longPct + '%' }}/></div>
+        <div className="pair vote-info">
+          <b>{prediction.longPct}%</b><span>{prediction.participants}명 참여</span><b>{prediction.shortPct}%</b>
+        </div>
+        {prediction.previous && <p>{prediction.previous.day} · {prediction.previous.direction === 'flat' ? '보합' :
+          prediction.previous.direction === 'long' ? '상승' : '하락'} · {prediction.previous.bonus
+            ? '+' + formatBean(prediction.previous.bonus) + ' 지급' : '다음 적중에 도전하세요'}</p>}
+      </> : <p>{result?.failed ? '예측 기록을 다시 불러올게요.' : league.message}</p>)}
+    </section>
+  </>
+}

@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import { BeanIcon, GuideNavIcon, MissionIcon, SettingsIcon, TrophyNavIcon, WaveBoltIcon } from '../Icons'
+import { BeanIcon, GuideNavIcon, MissionIcon, SettingsIcon, WaveBoltIcon } from '../Icons'
 import { formatBean, formatCompactBean } from '../currency'
 import type { MissionView } from '../missionSync'
 import type { MissionId } from '../missions'
@@ -60,18 +59,6 @@ export function Segments({ labels, selected, change }: {
   )}</div>
 }
 
-export function RankingPreview() {
-  const [mode, setMode] = useState(0)
-  return <section className="section-card">
-    <Segments labels={['전체', '대회']} selected={mode} change={setMode}/>
-    <div className="rank-preview">
-      <span className="medal"><TrophyNavIcon size={36}/></span>
-      <h3>{mode ? '대회 랭킹을 준비하고 있어요' : '야수들의 순위를 준비하고 있어요'}</h3>
-      <p>{mode ? '대회가 열리면 참가자들의 성적을 모아 볼 수 있어요.' : '곧 다른 야수들과 콩 수익률을 비교할 수 있어요.'}</p>
-    </div>
-  </section>
-}
-
 export function MoreTab({ state, openMissions, guide, settings, notice, children }: Missions & {
   guide: () => void
   settings: () => void
@@ -94,7 +81,7 @@ export function MoreTab({ state, openMissions, guide, settings, notice, children
     {children}
     <section className="section-card">
       <h3>콩으로 즐기는 가상 시장</h3>
-      <p>야수증권은 모의 거래 시뮬레이션이에요. 콩은 현금으로 바꾸거나 실제 거래에 쓸 수 없어요.</p>
+      <p>야수증권은 모의 거래 시뮬레이션이에요. 콩은 게임 안에서만 사용할 수 있어요.</p>
     </section>
   </>
 }

@@ -77,11 +77,11 @@ export function createFixture(t, options = {}) {
   const socketEntries = new Set()
   let scheduledAlarm = null
   let lastCreatedServer = null
-  let checkpoint
+  const checkpoints = new Map()
   const ctx = {
     storage: {
-      get: async () => structuredClone(checkpoint),
-      put: async (_, value) => { checkpoint = structuredClone(value) },
+      get: async key => structuredClone(checkpoints.get(key)),
+      put: async (key, value) => { checkpoints.set(key, structuredClone(value)) },
       getAlarm: async () => scheduledAlarm,
       setAlarm: async at => {
         scheduledAlarm = typeof at === 'number' ? at : at.getTime()

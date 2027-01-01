@@ -1,3 +1,4 @@
+import { League, leagueRoutes, type LeagueState } from './league.ts'
 import { COIN_BY_ID } from '../src/coins.ts'
 import { COPY, type CopyMode } from '../src/copy.ts'
 import { getRoomLivePrice } from '../src/chartUtils.ts'
@@ -71,8 +72,9 @@ export interface ServerWebSocket {
 }
 
 export interface DurableObjectStorage {
+  get(key: 'league-v1'): Promise<LeagueState | undefined>
   get(key: string): Promise<Checkpoint | undefined>
-  put(key: string, value: Checkpoint): Promise<void>
+  put(key: string, value: Checkpoint | LeagueState): Promise<void>
   getAlarm(): Promise<number | null>
   setAlarm(scheduledTime: number | Date): Promise<void>
   deleteAlarm(): Promise<void>
@@ -455,6 +457,7 @@ export class MarketHub {
   private readonly createWebSocketPair: WebSocketPairFactory
   private readonly createUpgradeResponse: (client: ServerWebSocket) => Response
   readonly market: MarketState
+  private readonly league: League
   private readonly trading: Trading
   private readonly dynamics = new MarketDynamics()
   private tail = Promise.resolve()
@@ -486,6 +489,18 @@ export class MarketHub {
       // Replays cannot prove the original audience size. Use coarse tiers.
       const crowded = this.loaded && room && this.hasAudience(coinId) && this.trading.traderCount(room) >= 5
       this.dynamics.commit(flow, room, this.market.nowSec, crowded)
+    })
+    this.league = new League(env.DB, this.market, state => ctx.storage.put('league-v1', state), async users => {
+      // Rebuild open-position wallet caches before any later order can spend an old balance.
+      await this.trading.restore()
+      const recipients = new Set(users)
+      for (const ws of ctx.getWebSockets()) {
+        const id = this.getAttachment(ws)?.userId
+        if (id && recipients.has(id)) {
+          const portfolio = await this.trading.snapshot(id)
+          this.send(ws, this.envelope('portfolio.update', { ...portfolio, reason: 'mission_reward' as const }))
+        }
+      }
     })
     this.seedFeedCursors()
   }
@@ -566,14 +581,15 @@ export class MarketHub {
 
   private async ensureAlarmScheduled(): Promise<void> {
     const existing = await this.ctx.storage.getAlarm()
-    if (existing === null || existing === undefined) {
+    if (existing == null || existing > this.now() + HUB_TICK_MS) {
       await this.ctx.storage.setAlarm(this.now() + HUB_TICK_MS)
     }
   }
 
   private async cancelAlarmIfIdle(): Promise<void> {
     if (!this.trading.active && this.ctx.getWebSockets().length === 0) {
-      await this.ctx.storage.deleteAlarm()
+      if (this.league.state) await this.ctx.storage.setAlarm(this.league.deadline)
+      else await this.ctx.storage.deleteAlarm()
     }
   }
 
@@ -616,8 +632,10 @@ export class MarketHub {
           await settleSurvivors(this.env.DB, saved.halts ?? [])
           if (migrating || saved.halts?.length) await this.checkpoint([])
         }
+        this.league.state = await this.ctx.storage.get('league-v1')
         this.loaded = true
       }
+      await this.league.advance(this.now())
       return action()
     })
     this.tail = run.then(() => {}, () => { this.loaded = false })
@@ -645,6 +663,15 @@ export class MarketHub {
       const data = request.body ? await request.json().catch(() => null) : {}
       if (!data || typeof data !== 'object' || Array.isArray(data)) return reply({ error: 'Invalid payload' }, 400)
       try {
+        if (leagueRoutes.has(request.method + ' ' + url.pathname)) {
+          const now = this.now()
+          await this.league.advance(now)
+          if (!this.league.state) await this.checkpoint([])
+          const result = await this.league.request(user, url, data as Record<string, unknown>, now)
+          const alarm = await this.ctx.storage.getAlarm()
+          if (alarm == null || alarm > this.league.deadline) await this.ctx.storage.setAlarm(this.league.deadline)
+          return reply(result)
+        }
         if (url.pathname === '/api/orders/open') {
           await this.ensureAlarmScheduled()
           if (!this.trading.active) await this.checkpoint([])
@@ -749,7 +776,10 @@ export class MarketHub {
 
   private async advance(): Promise<void> {
     const sockets = this.ctx.getWebSockets()
-    if (!sockets.length && !this.trading.active && !this.dynamics.pending) return
+    if (!sockets.length && !this.trading.active && !this.dynamics.pending) {
+      if (this.league.state) await this.ctx.storage.setAlarm(this.league.deadline)
+      return
+    }
     const persistEffects = this.dynamics.pending
     const pending = new Map<string, Exit>()
 
@@ -894,7 +924,7 @@ export class MarketHub {
     }
 
     this.seq += 1
-    if (this.trading.active || persistEffects || pending.size || pendingEvents.length) await this.checkpoint([])
+    if (this.league.state || this.trading.active || persistEffects || pending.size || pendingEvents.length) await this.checkpoint([])
     for (const ws of sockets) {
       const att = this.getAttachment(ws)
       const subId = att?.subscribedCoinId ?? null
@@ -924,7 +954,8 @@ export class MarketHub {
       this.send(ws, this.envelope('market.tick', payload, { seq: this.seq, serverTime }))
     }
 
-    if (sockets.length || this.trading.active) await this.ctx.storage.setAlarm(this.now() + HUB_TICK_MS)
+    if (sockets.length || this.trading.active) await this.ctx.storage.setAlarm(Math.min(this.now() + HUB_TICK_MS, this.league.deadline))
+    else if (this.league.state) await this.ctx.storage.setAlarm(this.league.deadline)
   }
 
   webSocketMessage(ws: ServerWebSocket, message: string | ArrayBuffer) {

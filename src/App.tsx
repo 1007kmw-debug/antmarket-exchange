@@ -146,7 +146,10 @@ import { MarketTab, type MarketSubTab, type SortMode } from './views/MarketTab'
 import { PortfolioTab } from './views/PortfolioTab'
 import { MoveLog } from './homeMarket'
 import { HomeMarket } from './views/HomeMarket'
-import { HomeTab, RankingPreview, MoreTab } from './views/Lobby'
+import { RankingTab } from './views/RankingTab'
+import { DuelSheet, InviteCards, LeagueHome } from './views/LeagueCards'
+import { useLeague } from './leagueApi'
+import { HomeTab, MoreTab } from './views/Lobby'
 import { BottomSheet } from './sheets/BottomSheet'
 
 type MainTab = 'home' | 'market' | 'portfolio' | 'ranking' | 'more'
@@ -327,7 +330,7 @@ export function App() {
   const [roomTab, setRoomTab] = useState<RoomTab>('chart')
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all')
   const [sort, setSort] = useState<SortMode>('all')
-  const [panel, setPanel] = useState<'guide' | 'account' | null>(null)
+  const [panel, setPanel] = useState<'guide' | 'account' | 'duel' | null>(null)
   const dailyPnl = useRef(new Map<string, number>())
   const [selectedCoinId, setSelectedCoinId] = useState<string | null>(null)
   const [timeframeSec, setTimeframeSec] = useState<TimeframeSec>(CANDLE_SEC)
@@ -2136,6 +2139,15 @@ export function App() {
     if (id) showToast(missionState?.missions.find(m => m.id === id)?.desc ?? '종목을 선택해 주세요')
   }
 
+  const league = useLeague(connState === 'live', selectedCoin ? 'room' : tab, serverOffsetMs, showToast)
+  const openDuel = () => setPanel('duel')
+  const openRank = (scope: number) => {
+    setPanel(null)
+    league.select(scope)
+    setTab('ranking')
+  }
+  const leagueLinks = { league, openDuel, rank: openRank }
+
   const glassRatio = navGlassTransparency / 100
   const shellStyle = {
     '--glass-alpha': (0.90 - glassRatio * 0.78).toFixed(3),
@@ -2686,6 +2698,7 @@ export function App() {
               count={m.activeCoins.length} holdings={marketBalance.openPositionCount}
               openAssets={() => setTab('portfolio')} trade={trade} claim={handleClaimMission}
               busy={claimingMissionId} error={isServerMode ? missionError : null}/>
+            <LeagueHome {...leagueLinks} market={m}/>
             <HomeMarket market={m} live={connState === 'live'} moves={moveLog.current.rows}
               trade={trade} open={id => {
                 trade()
@@ -2722,16 +2735,17 @@ export function App() {
               serverRecentTrades={serverRecentTrades}
               openRoom={openRoom}
               openAccount={() => setPanel('account')}
-              showToast={showToast}
+              links={leagueLinks}
             />
           )}
 
-          {tab === 'ranking' && <RankingPreview/>}
+          {tab === 'ranking' && <RankingTab league={league} openDuel={openDuel}/>}
           {tab === 'more' && <>
             <MoreTab state={missionState} openMissions={openMissions} settings={() => setSettingsOpen(true)}
               guide={() => setPanel('guide')} notice={m.activeEvent
                 ? m.activeEvent.title + ' · ' + m.activeEvent.effectLabel
                 : '일일 미션은 한국 시간 자정에 바뀌어요. 그 전에 보상을 챙겨 주세요.'}>
+              <InviteCards league={league}/>
               <section className="section-card">
                 <h3>닉네임</h3>
                 <form className="nick-form" onSubmit={handleSaveNick}>
@@ -2753,7 +2767,8 @@ export function App() {
         </div>
       )}
 
-      {panel && (
+      {panel === 'duel' && <DuelSheet league={league} close={() => setPanel(null)} ranks={() => openRank(2)}/>}
+      {panel && panel !== 'duel' && (
         <BottomSheet label={panel === 'guide' ? '이용 안내' : '기본 계좌'} onClose={() => setPanel(null)}>
           <div className="order-sheet-head">
             <strong>{panel === 'guide' ? '이용 안내' : '기본 계좌'}</strong>
@@ -2828,7 +2843,7 @@ export function App() {
       )}
 
       {/* Fixed bottom disclaimer (padding/height preserved) */}
-      <footer className="disclaimer-bar">{isAit ? '실제 금융 거래나 현금 환전이 없는 가상 시뮬레이션입니다.' : COPY.disclaimer}</footer>
+      <footer className="disclaimer-bar">{isAit ? '실제 금융 거래와 무관한 가상 시뮬레이션입니다.' : COPY.disclaimer}</footer>
 
       {/* Entry Bottom Sheet (미보유 '진입하기' 클릭) */}
       {entrySheetOpen && selectedCoin && selectedRoom && !isSelectedDelisted && !selectedPos && (

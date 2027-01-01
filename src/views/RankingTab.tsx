@@ -1,250 +1,85 @@
-import { INITIAL_SEED, type MarketState } from '../engine'
-import { type LeaderboardResponse, type WalletDto } from '../api'
-import { formatBean, formatSignedPercent } from '../currency'
-import { NICKNAME_MAX_LEN, type LeaderboardStats } from '../leaderboard'
+import { useState } from 'react'
+import { formatBean } from '../currency'
 import { formatSignedBean } from '../uiFormat'
+import { rate, timeLeft, useLeagueRead, type Board, type LeagueUI, type Standing } from '../leagueApi'
+import { Segments } from './Lobby'
 
-export type RankSubTab = 'equity' | 'betray' | 'hanriver'
+const scopes = ['all', 'contest', 'friends']
+const periods = ['today', 'month', 'all']
+const metrics = ['return', 'profit', 'prediction', 'asset']
+const titles = ['야수왕', '불타는 뿔', '콩 수집가']
 
-type Props = {
-  m: MarketState
-  stats: LeaderboardStats | null
-  nickname: string
-  setNickname: (name: string) => void
-  nickSaved: boolean
-  setNickSaved: (saved: boolean) => void
-  handleSaveNick: (event: React.FormEvent) => void
-  rankTab: RankSubTab
-  setRankTab: (tab: RankSubTab) => void
-  traderId: string
-  isServerMode?: boolean
-  serverLeaderboard?: LeaderboardResponse | null
-  serverLeaderboardLoading?: boolean
-  myPublicId?: string
-  myEquity?: number
-  myWallet?: WalletDto | null
-  onRefreshServerLeaderboard?: () => void
+function value(row: Standing, metric: number) {
+  if (metric === 1) return formatSignedBean(row.profit)
+  if (metric === 2) return row.prediction + '회 적중'
+  if (metric === 3) return formatBean(row.asset)
+  return rate(row.returnRate)
 }
 
-export function RankingTab({
-  m,
-  stats,
-  nickname,
-  setNickname,
-  nickSaved,
-  setNickSaved,
-  handleSaveNick,
-  rankTab,
-  setRankTab,
-  traderId,
-  isServerMode = false,
-  serverLeaderboard = null,
-  serverLeaderboardLoading = false,
-  myPublicId = '',
-  myEquity = 0,
-  myWallet = null,
-  onRefreshServerLeaderboard
-}: Props) {
-  if (isServerMode) {
-    const rankings = serverLeaderboard?.rankings ?? []
-    const myRank = serverLeaderboard?.myRank ?? null
-    const myServerEntry = myPublicId ? rankings.find(r => r.publicId === myPublicId) : undefined
-    const displayEquity = myServerEntry?.totalEquity ?? myEquity
-    const displayUnrealized = myServerEntry?.unrealizedPnl ?? (myWallet ? myEquity - myWallet.cashBeans : 0)
-    const displayReturn = myServerEntry?.returnRate ?? ((displayEquity - INITIAL_SEED) / INITIAL_SEED) * 100
-    const displayWinRate = myServerEntry?.winRate ?? (
-      myWallet
-        ? (myWallet.winCount / Math.max(1, myWallet.winCount + myWallet.lossCount)) * 100
-        : 0
-    )
-
-    return (
-      <>
-        <div className="section-card">
-          <div className="rank-head-row">
-            <h3>실시간 랭킹 · 실제 유저</h3>
-            <button
-              type="button"
-              className="rank-refresh-btn"
-              disabled={serverLeaderboardLoading}
-              onClick={onRefreshServerLeaderboard}
-            >
-              {serverLeaderboardLoading ? '갱신 중...' : '새로고침'}
-            </button>
-          </div>
-          <form className="nick-form" onSubmit={handleSaveNick}>
-            <input
-              type="text"
-              maxLength={NICKNAME_MAX_LEN}
-              value={nickname}
-              onChange={e => {
-                setNickname(e.target.value)
-                setNickSaved(false)
-              }}
-              placeholder="닉네임 (최대 12자)"
-            />
-            <button type="submit">{nickSaved ? '저장됨' : '저장'}</button>
-          </form>
-
-          <div className="rank-my-card tabular">
-            <div className="rank-my-main">
-              <div className="rank-my-left">
-                <span className="rank-my-badge">
-                  {myRank != null ? `${myRank}위` : '집계 중'}
-                </span>
-                <div className="rank-user">
-                  <div className="rank-name">
-                    {nickname} <span className="color-gold small-tag">(나)</span>
-                  </div>
-                  <div className="rank-sub">
-                    수익률{' '}
-                    <span className={displayReturn >= 0 ? 'color-up' : 'color-down'}>
-                      {formatSignedPercent(displayReturn, 1)}
-                    </span>
-                    {' · '}승률 {displayWinRate.toFixed(0)}%
-                  </div>
-                </div>
-              </div>
-              <div className="rank-score">
-                <span className="color-gold">{formatBean(displayEquity)}</span>
-                <div className={`rank-sub ${displayUnrealized >= 0 ? 'color-up' : 'color-down'}`}>
-                  평가 {formatSignedBean(displayUnrealized)}
-                </div>
-              </div>
-            </div>
-            {myRank != null && myRank > 50 && (
-              <div className="rank-my-note">현재 상위 50위 밖 · 총 자산 기준 실시간 집계</div>
-            )}
-          </div>
-        </div>
-
-        <div className="section-card">
-          <h3>TOP 50</h3>
-          {serverLeaderboardLoading && rankings.length === 0 ? (
-            <div className="muted-empty center-pad">실제 유저 랭킹을 불러오는 중입니다...</div>
-          ) : rankings.length === 0 ? (
-            <div className="muted-empty center-pad">아직 집계된 유저가 없습니다.</div>
-          ) : (
-            rankings.map(entry => {
-              const isMe = !!myPublicId && entry.publicId === myPublicId
-              return (
-                <div key={entry.publicId} className={`rank-item${isMe ? ' is-me' : ''}`}>
-                  <span className={`rank-num tabular${entry.rank <= 3 ? ' top' : ''}`}>
-                    {entry.rank}
-                  </span>
-                  <div className="rank-user">
-                    <div className="rank-name">
-                      {entry.nickname}{' '}
-                      {isMe && <span className="color-gold small-tag">(나)</span>}
-                    </div>
-                    <div className="rank-title tabular">
-                      가용 {formatBean(entry.cashBeans)} · 승률 {entry.winRate.toFixed(0)}%
-                    </div>
-                  </div>
-                  <div className="rank-score tabular">
-                    <span className="color-gold">{formatBean(entry.totalEquity)}</span>
-                    <div className={`rank-sub ${entry.returnRate >= 0 ? 'color-up' : 'color-down'}`}>
-                      {formatSignedPercent(entry.returnRate, 1)}
-                    </div>
-                  </div>
-                </div>
-              )
-            })
-          )}
-        </div>
-      </>
-    )
-  }
-
-  const rankList = stats
-    ? rankTab === 'equity'
-      ? stats.topEquity
-      : rankTab === 'betray'
-        ? stats.topBetrayers
-        : stats.topHanRiver
-    : []
-
-  return (
-    <>
-      <div className="section-card">
-        <h3>오늘의 랭킹 {stats?.source === 'local' ? '· 로컬' : '· 실시간'}</h3>
-        <form className="nick-form" onSubmit={handleSaveNick}>
-          <input
-            type="text"
-            maxLength={NICKNAME_MAX_LEN}
-            value={nickname}
-            onChange={e => {
-              setNickname(e.target.value)
-              setNickSaved(false)
-            }}
-            placeholder="닉네임 (최대 12자)"
-          />
-          <button type="submit">{nickSaved ? '저장됨' : '저장'}</button>
-        </form>
-        <div className="rank-summary tabular">
-          참가 {stats?.totalTraders ?? 0}명 · 오늘 평균 자산{' '}
-          <strong className="color-gold">{formatBean(stats?.avgEquity ?? 0)}</strong>
-        </div>
-        <div className="rank-queue-line tabular">
-          <span>실시간 파산 구제 대기</span>
-          <strong className="color-info">{m.hanRiverQueue}명</strong>
-        </div>
+function Podium({ rows, metric }: { rows: Standing[]; metric: number }) {
+  return <div className="candle-stage">
+    {[3, 2, 1].map(place => {
+      const row = rows[place - 1]
+      return <div key={place} className={`candle-slot place-${place} ${!row ? 'empty' : row.profit < 0 ? 'bear' : 'bull'}`}>
+        <small>{titles[place - 1]}</small>
+        <strong>{row?.nickname ?? '도전 대기'}</strong>
+        <b>{row ? value(row, metric) : '—'}</b>
+        {metric !== 0 && <span>{row ? rate(row.returnRate) : '—'}</span>}
+        <div className="candle-wick"><div><b>{place}</b></div></div>
       </div>
+    })}
+  </div>
+}
 
-      <div className="filter-bar">
-        {[
-          { id: 'equity', label: '자산 TOP 20' },
-          { id: 'betray', label: '이탈왕' },
-          { id: 'hanriver', label: '파산왕' }
-        ].map(rt => (
-          <button
-            key={rt.id}
-            type="button"
-            className={`filter-chip${rankTab === rt.id ? ' active' : ''}`}
-            onClick={() => setRankTab(rt.id as RankSubTab)}
-          >
-            {rt.label}
-          </button>
-        ))}
+export function RankingTab({ league, openDuel }: { league: LeagueUI; openDuel: () => void }) {
+  const { scope, select, contest, duel, live, now } = league
+  const [period, changePeriod] = useState(scope === 1 ? 1 : scope === 2 ? 2 : 0)
+  const [metric, changeMetric] = useState(0)
+  const path = '/rankings?scope=' + scopes[scope] + '&period=' + periods[period] + '&metric=' + metrics[metric]
+  const result = useLeagueRead<Board>(live ? path : null, league.revision)
+  const board = result?.data
+  const mine = board?.me
+  const active = duel && duel.status !== 'none' && duel.status !== 'finished'
+  return <>
+    <div className="league-filters">
+      <div className={contest && !contest.joined ? 'contest-dot' : ''}>
+        <Segments labels={['전체 순위', '대회', '친구']} selected={scope} change={i => {
+          select(i)
+          changePeriod(i === 1 ? 1 : i === 2 ? 2 : 0)
+        }}/>
       </div>
-
-      <div className="section-card">
-        {rankList.length === 0 ? (
-          <div className="muted-empty center-pad">
-            아직 기록이 없습니다. 첫 번째 주인공이 되어보세요!
-          </div>
-        ) : (
-          rankList.map((entry, idx) => {
-            const isMe = !!traderId && entry.id === traderId
-            return (
-              <div key={entry.id} className={`rank-item${isMe ? ' is-me' : ''}`}>
-                <span className={`rank-num tabular${idx < 3 ? ' top' : ''}`}>{idx + 1}</span>
-                <div className="rank-user">
-                  <div className="rank-name">
-                    {entry.nickname}{' '}
-                    {isMe && <span className="color-gold small-tag">(나)</span>}
-                  </div>
-                  <div className="rank-title">{entry.title}</div>
-                </div>
-                <div className="rank-score tabular">
-                  {rankTab === 'equity' ? (
-                    <>
-                      <span className="color-gold">{formatBean(entry.equity)}</span>
-                      <div className="rank-sub">
-                        최고 +{Math.max(0, Math.round((entry.maxMult - 1) * 100))}%
-                      </div>
-                    </>
-                  ) : rankTab === 'betray' ? (
-                    <span className="color-gold">{entry.betrayals}회</span>
-                  ) : (
-                    <span className="color-info">{entry.bankruptcies}회</span>
-                  )}
-                </div>
-              </div>
-            )
-          })
-        )}
+      <Segments labels={['오늘', '이번 달', '누적']} selected={period} change={changePeriod}/>
+      <Segments labels={['수익률', '수익콩', '예측', '총자산']} selected={metric} change={changeMetric}/>
+    </div>
+    <section className="section-card league-summary">
+      <div className="pair"><strong>{['야수 순위', '월간 야수왕 대회', '친구 대결'][scope]}</strong>
+        <span>{board ? board.participants + '명' : '—'}</span>
       </div>
-    </>
-  )
+      {board ? <p>{board.endsAt ? (now >= board.endsAt ? '마감' : '마감까지 ' + timeLeft(board.endsAt, now))
+        : scope === 2 ? '코드로 친구와 24시간 수익률을 겨뤄요.' : '첫 계좌부터 지금까지의 기록이에요.'}</p>
+        : <p>{result?.failed ? '순위를 다시 불러올게요.' : league.message}</p>}
+      {scope === 1 && contest && <>
+        <p>참가 시점부터 월말까지 총자산 수익률 1위에게 {formatBean(contest.reward)}을 지급해요. 보너스 콩도 총자산에 포함돼요.</p>
+        {contest.champion && <b>지난달 야수왕 · 보너스 지급 완료</b>}
+        {contest.stats ? <b>참가 중 · {rate(contest.stats.returnRate)}</b> :
+          <button className="amber league-cta" disabled={league.busy || !live}
+            onClick={() => league.post('/contest/join', {}, '야수왕 대회에 참가했어요.')}>대회 참가하기</button>}
+      </>}
+      {scope === 2 && <button className="amber league-cta" onClick={openDuel}>
+        {active ? '대결 코드 확인' : '친구와 대결하기'}
+      </button>}
+    </section>
+    {board && <section className="section-card league-board">
+      <Podium rows={board.rankings} metric={metric}/>
+      {board.rankings.slice(3).map(row => <div className="standing-row" key={row.publicId}>
+        <span>{row.rank}</span><strong>{row.nickname}{row.self && ' · 나'}</strong>
+        <b>{value(row, metric)}</b>
+      </div>)}
+      {!board.participants && <p className="muted-empty">첫 도전자를 기다리고 있어요.</p>}
+    </section>}
+    <div className="my-standing pair">
+      <strong>{mine ? '내 순위 · ' + mine.rank + '위' : '내 순위'}</strong>
+      <b>{mine ? value(mine, metric) : board ? '참가 전' : '—'}</b>
+    </div>
+  </>
 }

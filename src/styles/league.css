@@ -1,0 +1,172 @@
+.league-open h3 svg, .prediction .pair svg, .league-summary > b { color: var(--accent); }
+.league-open > .pair { padding: 11px 0; }
+.league-open > button.pair { padding-bottom: 2px; border-top: 1px solid var(--line-soft); }
+.league-open .amber, .league-cta, .league-input button, .league-code button {
+  flex: none;
+  padding: 10px 13px;
+  border-radius: 12px;
+  min-height: 40px;
+  font-size: 13px;
+  font-weight: 800;
+}
+.lobby-home .league-open .pair > .amber, .duel-sheet .amber {
+  background: #ffbf45;
+  color: #352005;
+}
+.league-open .pair > div { min-width: 0; }
+.league-cta { width: 100%; margin-top: 12px; }
+.league-cta:disabled, .league-input button:disabled { opacity: .55; }
+.streak {
+  margin: 15px 0;
+  padding: 12px;
+  font-size: 12px;
+  border-radius: 13px;
+  background: linear-gradient(110deg, var(--brand-gold-soft), var(--canvas));
+  color: var(--accent);
+}
+.streak span { font-weight: 700; }
+.quote-vote { margin: 12px 0; font-size: 12px; color: var(--muted); }
+.quote-vote span { flex: 1; }
+.quote-vote span:last-child { padding-left: 14px; border-left: 1px solid var(--line); }
+.quote-vote b { display: block; color: var(--text); font-size: 16px; margin-top: 4px; }
+.vote-actions { display: flex; gap: 8px; margin-top: 14px; }
+.vote-actions button {
+  flex: 1;
+  padding: 12px 2px;
+  font-size: 14px;
+  font-weight: 800;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: var(--up-soft);
+  color: var(--up-text);
+}
+.vote-actions button:last-child { color: var(--down-text); background: var(--down-soft); }
+.vote-actions [aria-pressed=true] { border-color: currentColor; }
+.vote-actions button:disabled[aria-pressed=false] { opacity: .6; }
+.vote-meter { margin: 16px 0 7px; height: 10px; border-radius: 10px; overflow: hidden; background: #528feb; }
+.vote-meter i { display: block; height: 100%; background: linear-gradient(100deg, #ffb631, #fa625b); }
+.vote-info { font-size: 12px; }
+.vote-info b:first-child { color: var(--up-text); }
+.vote-info b:last-child { color: var(--down-text); }
+.prediction .vote-info + p { margin-top: 10px; }
+.league-input, .league-code { display: flex; gap: 8px; margin-top: 12px; }
+.league-code b, .league-input input {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 9px;
+  background: var(--pill);
+  color: var(--text);
+  text-align: center;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: .14em;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.league-input input::placeholder { font-size: 13px; letter-spacing: normal; }
+.league-code button { background: var(--brand-gold-soft); color: var(--accent); }
+.duel-sheet p { color: var(--text-2); font-size: 13px; line-height: 1.65; word-break: keep-all; }
+.duel-sheet .league-input, .duel-sheet .league-code { margin: 0; }
+.league-filters { display: grid; gap: 8px; margin-bottom: 12px; }
+.league-filters .segments { background: var(--card); padding: 4px; border-radius: 15px; }
+.league-filters .segments button { padding: 9px 2px; position: relative; }
+.league-filters .segments [aria-pressed=true] { background: var(--brand-gold-soft); box-shadow: none; }
+.league-filters > .segments:last-child { background: transparent; gap: 6px; padding: 0; }
+.league-filters > .segments:last-child button { background: var(--card); }
+.league-filters > .segments:last-child [aria-pressed=true] { background: #ffbf45; color: #352005; }
+.contest-dot button:nth-child(2)::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  left: calc(50% + 16px);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--up);
+}
+.league-summary > p, .league-summary > b { display: block; margin-top: 6px; }
+.league-summary small { font-weight: 700; }
+.lobby-ranking { padding-bottom: calc(160px + env(safe-area-inset-bottom)); }
+.my-standing {
+  position: absolute;
+  bottom: calc(99px + env(safe-area-inset-bottom));
+  left: 14px;
+  width: calc(100% - 28px);
+  z-index: 20;
+  padding: 13px 17px;
+  border-radius: 17px;
+  background: var(--card);
+  border: 1px solid var(--brand-gold-border);
+  box-shadow: 0 5px 16px #10182713;
+}
+.my-standing strong { font-size: 14px; }
+.my-standing b { color: var(--accent); }
+.lobby .league-board { padding: 20px 10px; }
+.candle-stage { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; align-items: end; }
+.candle-slot { text-align: center; font-size: 12px; --height: 45px; --bar: #fb6657; }
+.candle-slot.bear { --bar: #548eee; }
+.candle-slot.empty { --bar: var(--line); color: var(--muted); }
+.place-2 { --height: 70px; }
+.place-1 { --height: 96px; }
+.candle-slot small {
+  display: inline-block;
+  font-weight: 800;
+  padding: 4px 7px;
+  color: var(--accent);
+  background: var(--brand-gold-soft);
+  border-radius: 18px;
+}
+.candle-slot strong, .candle-slot > b, .candle-slot > span {
+  display: block;
+  margin-top: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.candle-slot.bear > b { color: var(--down-text); }
+.candle-slot.bull > b { color: var(--up-text); }
+.candle-wick {
+  width: 3px;
+  height: calc(var(--height) + 34px);
+  margin: 8px auto 0;
+  border-radius: 3px;
+  background: var(--bar);
+  display: grid;
+  place-items: center;
+  justify-content: center;
+}
+.candle-wick div {
+  width: 56px;
+  height: var(--height);
+  border-radius: 9px;
+  background: linear-gradient(150deg, color-mix(in srgb,var(--bar) 74%,white),var(--bar) 67%);
+  display: grid;
+  place-items: center;
+}
+.candle-wick b {
+  width: 29px;
+  height: 29px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  background: #ffde86;
+  color: #63370c;
+  border: 2px solid #fff0b6;
+  box-shadow: 0 2px 6px #56290036;
+}
+.place-2 .candle-wick b { background: #e7ebf1; border-color: #f6f9ff; color: #454e5d; }
+.place-3 .candle-wick b { background: #ffc18c; border-color: #ffdab3; }
+.empty .candle-wick b { background: var(--card); color: var(--muted); border-color: var(--line); box-shadow: none; }
+.standing-row {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  gap: 8px;
+  padding: 15px 8px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 13px;
+}
+.standing-row strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.candle-stage + .standing-row { margin-top: 16px; }

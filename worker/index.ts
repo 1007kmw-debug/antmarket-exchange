@@ -1,3 +1,4 @@
+import { leagueRoutes } from './league.ts'
 import { aitOrigins } from '../src/aitConfig.ts'
 import {
   kstTodayKey,
@@ -313,7 +314,7 @@ const routes = {
     }
 
     const route = request.method + ' ' + url.pathname
-    if (['GET /api/missions', 'GET /api/portfolio', 'GET /api/leaderboard', 'POST /api/orders/open',
+    if (leagueRoutes.has(route) || ['GET /api/missions', 'GET /api/portfolio', 'GET /api/leaderboard', 'POST /api/orders/open',
       'POST /api/orders/close', 'POST /api/wallet/rescue'].includes(route) ||
       /^POST \/api\/missions\/[^/]+\/claim$/.test(route) ||
       /^PATCH \/api\/positions\/[\w-]+\/tpsl$/.test(route)) {
@@ -325,7 +326,7 @@ const routes = {
         // workerd can expose an empty POST as a stream. MarketHub parses any body as JSON.
         const body = request.body ? (await request.text()) || undefined : undefined
         if (body && body.length > 4096) return json({ error: 'Invalid payload' }, 413)
-        return await hub.fetch('https://market-hub' + url.pathname, {
+        return await hub.fetch('https://market-hub' + url.pathname + url.search, {
           method: request.method, headers: { 'x-antmarket-user-id': user.id }, body
         })
       } catch {
