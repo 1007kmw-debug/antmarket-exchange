@@ -21,16 +21,39 @@ function metricTone(row: Standing, metric: number) {
   return metric < 2 ? pnlTone(row.profit) : ''
 }
 
+function Medal({ place }: { place: number }) {
+  const metal = 'medal-' + place
+  return <svg className="podium-medal" viewBox="0 0 52 52" aria-hidden="true">
+    <defs>
+      <linearGradient id={metal} x1="0" y1="0" x2="0.7" y2="1">
+        <stop stopColor="var(--shine)"/>
+        <stop offset=".55" stopColor="var(--metal)"/>
+        <stop offset="1" stopColor="var(--edge)"/>
+      </linearGradient>
+    </defs>
+    <circle cx="26" cy="26" r="24" fill={'url(#' + metal + ')'} stroke="var(--shine)" strokeWidth="2"/>
+    <circle cx="26" cy="26" r="19.5" fill="none" stroke="currentColor" strokeOpacity=".35"/>
+    <path d="M11 19a17 17 0 0 1 23-8" fill="none" stroke="white" strokeOpacity=".62" strokeLinecap="round"/>
+    <text x="26" y="34" textAnchor="middle" fill="currentColor" fontSize="23" fontWeight="900">{place}</text>
+  </svg>
+}
+
 function Podium({ rows, metric }: { rows: Standing[]; metric: number }) {
-  return <div data-tour-id="podium" className="candle-stage">
-    {[3, 2, 1].map(place => {
+  return <div data-tour-id="podium" className="podium tabular">
+    {[2, 1, 3].map(place => {
       const row = rows[place - 1]
-      return <div key={place} className={`candle-slot place-${place} ${!row ? 'empty' : row.profit < 0 ? 'bear' : 'bull'}`}>
-        <small>{titles[place - 1]}</small>
-        <strong>{row?.nickname ?? '도전 대기'}</strong>
+      return <div key={place} className={'podium-slot place-' + place + (row ? '' : ' empty')}>
+        <small className="podium-title">
+          {place === 1 && <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path d="M2 6l4.5 3L10 3l3.5 6L18 6l-1.8 8H3.8zM4 15.5h12v2H4z"/>
+            <circle cx="2" cy="5" r="1.3"/><circle cx="18" cy="5" r="1.3"/><circle cx="10" cy="2" r="1.3"/>
+          </svg>}
+          {titles[place - 1]}
+        </small>
+        <strong title={row?.nickname}>{row?.nickname ?? '도전 대기'}</strong>
         <b className={row ? metricTone(row, metric) : undefined}>{row ? value(row, metric) : '—'}</b>
         {metric !== 0 && <span className={pnlTone(row?.profit)}>{row ? rate(row.returnRate) : '—'}</span>}
-        <div className="candle-wick"><div><b>{place}</b></div></div>
+        <div className="podium-step" role="img" aria-label={place + '위'}><Medal place={place}/></div>
       </div>
     })}
   </div>

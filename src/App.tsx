@@ -2684,6 +2684,11 @@ export function App() {
                       disabled={orderPending || connState === 'reconnecting'}
                       onClick={() => setManageSheetOpen(true)}
                     >
+                      <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+                        strokeWidth="1.65" strokeLinecap="round" aria-hidden="true">
+                        <path d="M2 6h3m5 0h8M2 14h8m5 0h3"/>
+                        <circle cx="7.5" cy="6" r="2.5"/><circle cx="12.5" cy="14" r="2.5"/>
+                      </svg>
                       {connState === 'reconnecting' ? '연결 복구 중...' : '포지션 관리'}
                       {hasOrder && connState === 'live' && <span className="cta-active-dot" aria-label="예약 설정됨" />}
                     </button>

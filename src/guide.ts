@@ -31,7 +31,7 @@ export const steps: Step[] = [
   { page: 'talk', targets: ['talk'], title: '종목별 실시간 한줄톡',
     text: '의견을 나누고 차단 목록을 관리해요. 연속으로 올라온 같은 종류의 시스템 알림은 모아서 보여줘요.' },
   { page: 'ranking', targets: ['contest', 'podium', 'nav-ranking'], title: '세 대회에 동시에 도전',
-    text: '1위 보상은 일간 100만·주간 500만·월간 2,000만콩이에요. 상위 세 명은 캔들 시상대에 올라요.' },
+    text: '1위 보상은 일간 100만·주간 500만·월간 2,000만콩이에요. 1위는 시상대 가운데에 올라요.' },
   { page: 'home', targets: ['games'], title: '친구 대결과 오늘의 방향 예측',
     text: '6자리 코드로 친구와 겨뤄요. 매일 한 번 상승·하락을 예측하고 연속으로 맞히면 보너스 콩이 늘어요.' },
   { page: 'portfolio', targets: ['calendar', 'nav-portfolio'], title: '자산에서 내 기록 살피기',

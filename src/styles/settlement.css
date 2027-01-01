@@ -188,8 +188,8 @@
 
 .cta-row.holding {
   display: grid;
-  grid-template-columns: 1fr 1.25fr;
-  gap: 8px;
+  grid-template-columns: minmax(0, 38fr) minmax(0, 62fr);
+  gap: 10px;
 }
 
 .cta-enter-btn {
@@ -204,66 +204,84 @@
   letter-spacing: -0.01em;
 }
 
-.cta-enter-btn:active,
-.cta-manage-btn:active,
-.cta-close-btn:active {
-  transform: scale(0.985);
-}
+.cta-enter-btn:active { transform: scale(.985); }
 
-.cta-manage-btn {
+.cta-manage-btn, .cta-close-btn {
   position: relative;
-  height: 46px;
-  border-radius: 13px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--text);
+  height: 50px;
+  min-width: 0;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   font-size: 14px;
-  font-weight: 800;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
+  white-space: nowrap;
+  transition: transform .14s ease, box-shadow .18s ease;
 }
-
+.cta-row.holding button:enabled:active { transform: scale(.98); }
+.cta-manage-btn {
+  border: 1px solid #ffffff24;
+  background: linear-gradient(150deg, #ffffff19, #ffffff0a);
+  backdrop-filter: blur(12px);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 #ffffff12, 0 3px 8px #0002;
+}
+[data-theme='light'] .cta-manage-btn {
+  border-color: var(--line);
+  background: #fff;
+  box-shadow: 0 2px 6px #20395b10;
+}
 .cta-active-dot {
-  width: 7px;
-  height: 7px;
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--emerald);
+  background: var(--brand-gold);
 }
-
 .cta-close-btn {
-  height: 46px;
-  border: none;
-  border-radius: 13px;
-  background: var(--emerald);
-  color: #ffffff;
-  font-size: 13.5px;
-  font-weight: 900;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 0 10px;
-  white-space: nowrap;
-}
-
-.cta-close-pnl {
-  font-size: 10.5px;
+  --start: #414d63;
+  --end: #222b3e;
+  --shadow: #16213635;
+  border: 0;
+  padding: 0 11px 0 14px;
+  justify-content: space-between;
+  color: white;
   font-weight: 800;
-  padding: 2px 6px;
+  background: linear-gradient(112deg, var(--start), var(--end));
+  box-shadow: inset 0 1px 0 #fff3, 0 4px 10px var(--shadow);
+}
+/* The existing quote loop updates the badge between React renders. */
+.cta-close-btn:has(.cta-close-pnl.up) {
+  --start: #df4851;
+  --end: #b62442;
+  --shadow: #bd253532;
+}
+.cta-close-btn:has(.cta-close-pnl.down) {
+  --start: #4064c6;
+  --end: #323e93;
+  --shadow: #30469836;
+}
+.cta-close-pnl {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 5px 9px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
-  color: #ffffff;
-  white-space: nowrap;
+  background: #100d231f;
+  box-shadow: inset 0 1px 0 #ffffff24;
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: -.02em;
 }
-
-.cta-close-pnl.up {
-  background: rgba(255, 255, 255, 0.28);
-}
-
-.cta-close-pnl.down {
-  background: rgba(15, 18, 24, 0.26);
+.cta-close-pnl.flat { color: #ffda86; background: #ffbf451a; }
+@media (max-width: 359px) {
+  .cta-row.holding button { font-size: 13px; gap: 4px; }
+  .cta-close-btn { padding-inline: 8px; }
+  .cta-close-pnl { font-size: 11px; padding-inline: 6px; }
 }
 
 .chat-mention {
