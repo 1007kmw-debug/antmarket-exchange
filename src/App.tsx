@@ -1,5 +1,6 @@
 import { isAit, subscribeBack } from './aitBridge'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { GuidePage } from './guide'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { COIN_BY_ID } from './coins'
 import { COPY, DEFAULT_COPY_MODE } from './copy'
 import {
@@ -7,10 +8,8 @@ import {
   COUNTDOWN_SEC,
   DEFAULT_LEVERAGE,
   INITIAL_SEED,
-  MEGAPHONE_COST,
   RESCUE_DURATION_SEC,
   RESCUE_TARGET_TAPS,
-  WHALE_EQUITY,
   calcPositionValue,
   calcTotalEquity,
   completeRescue,
@@ -151,6 +150,8 @@ import { DuelSheet, InviteCards, LeagueHome } from './views/LeagueCards'
 import { useLeague } from './leagueApi'
 import { HomeTab, MoreTab } from './views/Lobby'
 import { BottomSheet } from './sheets/BottomSheet'
+
+const GuideTour = lazy(() => import('./views/GuideTour'))
 
 type MainTab = 'home' | 'market' | 'portfolio' | 'ranking' | 'more'
 type RoomTab = 'chart' | 'position' | 'info' | 'talk'
@@ -330,7 +331,8 @@ export function App() {
   const [roomTab, setRoomTab] = useState<RoomTab>('chart')
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all')
   const [sort, setSort] = useState<SortMode>('all')
-  const [panel, setPanel] = useState<'guide' | 'account' | 'duel' | null>(null)
+  const [guide, setGuide] = useState<'menu' | 'start' | null>(null)
+  const [panel, setPanel] = useState<'account' | 'duel' | null>(null)
   const dailyPnl = useRef(new Map<string, number>())
   const [selectedCoinId, setSelectedCoinId] = useState<string | null>(null)
   const [timeframeSec, setTimeframeSec] = useState<TimeframeSec>(CANDLE_SEC)
@@ -2099,9 +2101,18 @@ export function App() {
   const displayedPrice = selectedRoom && wsMode === 'live'
     ? playback.sample(selectedRoom, performance.now())?.price : undefined
 
+  const closeGuide = () => {
+    setGuide(null)
+    setPanel(null)
+    setMissionSheetOpen(false)
+    setEntrySheetOpen(false)
+    setManageSheetOpen(false)
+  }
+
   const back = useRef<() => boolean>(() => false)
   back.current = () => {
-    if (rescueOpen && isBankruptNow) closeRescueModal()
+    if (guide) closeGuide()
+    else if (rescueOpen && isBankruptNow) closeRescueModal()
     else if (liquidationDetail) setLiquidationDetail(null)
     else if (blockListOpen) setBlockListOpen(false)
     else if (chatActionTarget) setChatActionTarget(null)
@@ -2147,6 +2158,26 @@ export function App() {
     setTab('ranking')
   }
   const leagueLinks = { league, openDuel, rank: openRank }
+
+  const visitGuidePage = (page: GuidePage) => {
+    closeAllSheets()
+    if (page === 'chart' || page === 'position' || page === 'talk') {
+      const stable = m.activeCoins.filter(c => !c.delistable && m.rooms[c.id])
+      const coin = stable.find(c => !m.player.positions[c.id]) ?? stable[0]
+      if (!coin) return
+      setTab('market')
+      if (coin.id !== selectedCoinId) openRoom(coin.id)
+      setRoomTab(page)
+      return
+    }
+    setSelectedCoinId(null)
+    if (page === 'ranking') league.select(1)
+    if (page === 'market' || page === 'graveyard') {
+      setSort('all')
+      setMarketSubTab(page === 'graveyard' ? 'graveyard' : 'active')
+      setTab('market')
+    } else setTab(page)
+  }
 
   const glassRatio = navGlassTransparency / 100
   const shellStyle = {
@@ -2485,6 +2516,7 @@ export function App() {
             <button
               type="button"
               role="tab"
+              data-tour-id="position" data-tour-demo
               aria-selected={roomTab === 'position'}
               className={`room-tab-btn${roomTab === 'position' ? ' active' : ''}`}
               onClick={() => setRoomTab('position')}
@@ -2504,6 +2536,7 @@ export function App() {
             <button
               type="button"
               role="tab"
+              data-tour-id="talk" data-tour-demo
               aria-selected={roomTab === 'talk'}
               className={`room-tab-btn${roomTab === 'talk' ? ' active' : ''}`}
               onClick={() => setRoomTab('talk')}
@@ -2647,7 +2680,7 @@ export function App() {
                   <div className="cta-row holding">
                     <button
                       type="button"
-                      className="cta-manage-btn"
+                      className="cta-manage-btn" data-tour-id="entry" data-tour-demo
                       disabled={orderPending || connState === 'reconnecting'}
                       onClick={() => setManageSheetOpen(true)}
                     >
@@ -2671,7 +2704,7 @@ export function App() {
             ) : (
               <button
                 type="button"
-                className="cta-enter-btn"
+                className="cta-enter-btn" data-tour-id="entry" data-tour-demo
                 disabled={orderPending || connState === 'reconnecting'}
                 onClick={() => setEntrySheetOpen(true)}
               >
@@ -2684,7 +2717,7 @@ export function App() {
         /* Lobby & Main Tabs */
         <div key={tab} className={`scroll-area lobby lobby-${tab}`}>
           {tab === 'home' && <>
-            <HomeTab state={missionState} openMissions={openMissions} equity={equity}
+            <HomeTab guide={() => setGuide('start')} state={missionState} openMissions={openMissions} equity={equity}
               count={m.activeCoins.length} holdings={marketBalance.openPositionCount}
               openAssets={() => setTab('portfolio')} trade={trade} claim={handleClaimMission}
               busy={claimingMissionId} error={isServerMode ? missionError : null}/>
@@ -2732,7 +2765,7 @@ export function App() {
           {tab === 'ranking' && <RankingTab league={league} openDuel={openDuel}/>}
           {tab === 'more' && <>
             <MoreTab state={missionState} openMissions={openMissions} settings={() => setSettingsOpen(true)}
-              guide={() => setPanel('guide')} notice={m.activeEvent
+              guide={() => setGuide('menu')} notice={m.activeEvent
                 ? m.activeEvent.title + ' · ' + m.activeEvent.effectLabel
                 : '일일 미션은 한국 시간 자정에 바뀌어요. 그 전에 보상을 챙겨 주세요.'}>
               <InviteCards league={league}/>
@@ -2758,49 +2791,22 @@ export function App() {
       )}
 
       {panel === 'duel' && <DuelSheet league={league} close={() => setPanel(null)} ranks={() => openRank(2)}/>}
-      {panel && panel !== 'duel' && (
-        <BottomSheet label={panel === 'guide' ? '이용 안내' : '기본 계좌'} onClose={() => setPanel(null)}>
+      {guide && <Suspense fallback={<div role="status" className="order-sheet-backdrop" onClick={closeGuide}>가이드 준비 중…</div>}>
+        <GuideTour direct={guide === 'start'} navigate={visitGuidePage} close={closeGuide}
+          finish={() => { closeGuide(); showToast('가이드를 마쳤어요.') }}/>
+      </Suspense>}
+      {panel === 'account' && (
+        <BottomSheet label="기본 계좌" onClose={() => setPanel(null)}>
           <div className="order-sheet-head">
-            <strong>{panel === 'guide' ? '이용 안내' : '기본 계좌'}</strong>
+            <strong>기본 계좌</strong>
             <button className="order-close-btn" onClick={() => setPanel(null)}>닫기</button>
           </div>
-          {panel === 'guide' ? (
-            <div className="section-card">
-              <h3>계급 & 가이드</h3>
-              {[
-                { need: 0, name: '개미 (시작)', desc: COPY.perks.antDesc(formatCompactBean(INITIAL_SEED)) },
-                { need: 3_000_000, name: COPY.perks.shillerName, desc: COPY.perks.shillerDesc(formatCompactBean(MEGAPHONE_COST)) },
-                { need: WHALE_EQUITY, name: COPY.perks.whaleName, desc: COPY.perks.whaleDesc },
-                { need: 50_000_000, name: COPY.perks.chaebolName, desc: COPY.perks.chaebolDesc }
-              ].map(p => {
-                const ok = equity >= p.need
-                return (
-                  <div key={p.name} className={`perk-row${ok ? ' unlocked' : ''}`}>
-                    <div className="perk-title">
-                      {p.name} {ok && <span className="perk-ok">달성</span>}
-                    </div>
-                    <div className="perk-desc">{p.desc}</div>
-                  </div>
-                )
-              })}
-              <div className="market-hint">
-                <strong>플레이 가이드</strong><br />
-                • 변동 배율 <strong>1·3·5·10·20배</strong> 선택 가능 (추가 진입 시 기존 배율 유지, 손실은 해당 진입금으로 격리).<br />
-                • 초고위험 4종만 상장폐지됩니다. 1배 롱은 가격 청산선이 없으며 상폐 시 전액 손실, 1배 공매도는 <strong>+30% 도달 즉시 전액 손실</strong>입니다(그 전까지 선형 손실).<br />
-                • 3·5·10·20배는 평균 진입가 대비 <strong>28·16·8·4%</strong> 불리하게 움직이면 강제 청산됩니다.<br />
-                • 상장폐지 시 미청산 공매도는 <strong>마지막 정상 거래가로 동결 정산</strong>되며 보너스는 없습니다.<br />
-                • <strong>자동 청산 예약 (TP/SL)</strong>은 청산선 안쪽에서만 유효합니다. 롱 SL은 상폐 시 설정가의 97%로 정산되며 청산선에 닿으면 전액 손실이 날 수 있습니다.<br />
-                • 0{CURRENCY_UNIT} 파산 시 <strong>파산 복구</strong>로 다시 시작할 수 있습니다.
-              </div>
-            </div>
-          ) : <>
-            <button className="secondary-btn" onClick={openMissions}>일일 미션 열기</button>
-            {isServerMode ? <p>실시간 계좌는 초기화할 수 없어요.</p> : <>
-              <p>초기화하면 보유 포지션과 거래 기록이 사라져요.</p>
-              <button className="secondary-btn danger" onClick={handleResetAccount}>
-                {formatCompactBean(INITIAL_SEED)}으로 초기화
-              </button>
-            </>}
+          <button className="secondary-btn" onClick={openMissions}>일일 미션 열기</button>
+          {isServerMode ? <p>실시간 계좌는 초기화할 수 없어요.</p> : <>
+            <p>초기화하면 보유 포지션과 거래 기록이 사라져요.</p>
+            <button className="secondary-btn danger" onClick={handleResetAccount}>
+              {formatCompactBean(INITIAL_SEED)}으로 초기화
+            </button>
           </>}
         </BottomSheet>
       )}
@@ -2817,6 +2823,7 @@ export function App() {
           ].map(item => (
             <button
               key={item.id}
+              data-tour-id={'nav-' + item.id} data-tour-demo
               type="button"
               className={`nav-btn${tab === item.id ? ' active' : ''}`}
               aria-current={tab === item.id ? "page" : undefined}

@@ -73,10 +73,10 @@ export function PortfolioTab({
   return (
     <>
       <AccountLinks {...links} account={openAccount} hidden={hidden}/>
-      <section className="section-card vault">
+      <section data-tour-id="account" className="section-card vault">
         <div className="pair">
           <strong>{m.player.nickname} <small className="stat-label">총자산</small></strong>
-          <button className="eye" aria-label={hidden ? '자산 표시' : '자산 숨기기'} onClick={() => hide(!hidden)}>
+          <button data-tour-demo className="eye" aria-label={hidden ? '자산 표시' : '자산 숨기기'} onClick={() => hide(!hidden)}>
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
               <path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/>
               {hidden && <path d="M3 3L21 21"/>}

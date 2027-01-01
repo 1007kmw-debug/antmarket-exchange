@@ -9,7 +9,8 @@ type Missions = {
   openMissions: () => void
 }
 
-export function HomeTab({ state, openMissions, equity, count, holdings, openAssets, trade, claim, busy, error }: Missions & {
+export function HomeTab({ guide, state, openMissions, equity, count, holdings, openAssets, trade, claim, busy, error }: Missions & {
+  guide: () => void
   equity: number
   count: number
   holdings: number
@@ -21,17 +22,18 @@ export function HomeTab({ state, openMissions, equity, count, holdings, openAsse
 }) {
   return <>
     <section className="section-card vault">
-      <button className="pair" onClick={openAssets}>
-        <span className="stat-label">기본 계좌 · 총자산</span><span>자산 보기 ›</span>
-      </button>
+      <div className="pair">
+        <button className="stat-label" onClick={openAssets}>기본 계좌 · 총자산 ›</button>
+        <button className="tour-chip" onClick={guide}><GuideNavIcon size={14}/> 둘러보기</button>
+      </div>
       <strong className="balance">{formatBean(equity)}</strong>
       {holdings ? <Metric label="보유 포지션">{holdings}개</Metric> : <p>지금은 쉬고 있는 콩이에요</p>}
       <button className="amber pair" onClick={() => trade()}>
         <span>상장 종목 <b>{count}개</b> 둘러보기</span><span>→</span>
       </button>
     </section>
-    <section className="section-card">
-      <button className="pair" onClick={openMissions}>
+    <section data-tour-id="quests" className="section-card">
+      <button data-tour-demo className="pair" onClick={openMissions}>
         <strong>일일 미션</strong><span>상세 보기 ›</span>
       </button>
       <Metric label="매일 자정에 새로 시작해요">{state?.completedCount ?? '–'}/4 완료</Metric>
@@ -77,7 +79,7 @@ export function MoreTab({ state, openMissions, guide, settings, notice, children
       <strong><MissionIcon size={18}/> 일일 미션</strong>
       <span className="reward">{state ? `수령 가능 ${ready.length}건 · ${formatCompactBean(reward)}` : '상세 보기'} ›</span>
     </button>
-    <button className="section-card pair" onClick={guide}><strong><GuideNavIcon size={18}/> 이용 안내</strong>›</button>
+    <button className="section-card pair" data-tour-menu onClick={guide}><strong><GuideNavIcon size={18}/> 이용 안내</strong>›</button>
     <button className="section-card pair" onClick={settings}><strong><SettingsIcon size={18}/> 사운드 · 진동 · 테마 설정</strong>›</button>
     {children}
     <section className="section-card">

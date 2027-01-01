@@ -252,7 +252,7 @@ export function ChartTab({
           ))}
         </div>
 
-        <div className="chart-box tall">
+        <div data-tour-id="chart" className="chart-box tall">
           <ChartCanvas
             room={selectedRoom}
             playback={playback}

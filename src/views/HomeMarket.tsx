@@ -34,19 +34,19 @@ function HeatMap({ quotes, open }: { quotes: Quote[], open: Open }) {
   const [expanded, expand] = useState(false)
   const tiles = sortTiles(quotes, theme, sort)
   const visible = expanded ? tiles : tiles.slice(0, 8)
-  return <section className="section-card heat-map">
+  return <section data-tour-id="heat" className="section-card heat-map">
     <h3>종목 지도 <small>{tiles.length}종</small></h3>
     <div className="map-themes" role="group" aria-label="종목 테마">
-      {themes.map(([id, name]) => <button key={id} aria-pressed={id === theme}
+      {themes.map(([id, name]) => <button data-tour-demo key={id} aria-pressed={id === theme}
         onClick={() => { setTheme(id); expand(false) }}>{name}</button>)}
     </div>
     <div className="map-sorts" role="group" aria-label="종목 정렬">
-      {sorts.map(([id, name]) => <button key={id} aria-pressed={id === sort}
+      {sorts.map(([id, name]) => <button data-tour-demo key={id} aria-pressed={id === sort}
         onClick={() => setSort(id)}>{name}</button>)}
     </div>
     <div className="heat-grid">
       {visible.map(({ coin, pct, halted }) =>
-        <button className="heat-tile" key={coin.id} onClick={() => open(coin.id)}
+        <button data-tour-demo className="heat-tile" key={coin.id} onClick={() => open(coin.id)}
           style={{ background: tileColor(halted ? 0 : pct) }}>
           <AssetBadge coin={coin} size={21}/>
           <span>{coin.name}</span>
@@ -58,7 +58,7 @@ function HeatMap({ quotes, open }: { quotes: Quote[], open: Open }) {
       −6% <div>{[-6,-4,-2,0,2,4,6].map(n => <i key={n} style={{ background: tileColor(n) }}/>)}</div> +6%
     </div>
     <p>기준가에서 멀어질수록 색이 짙어져요. 종목을 눌러 차트를 확인하세요.</p>
-    {tiles.length > 8 && <button className="map-expand" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+    {tiles.length > 8 && <button data-tour-demo className="map-expand" aria-expanded={expanded} onClick={() => expand(!expanded)}>
       {expanded ? '접기 ⌃' : '모두 펼치기 ⌄'}
     </button>}
   </section>
@@ -70,7 +70,7 @@ function Sentiment({ quotes }: { quotes: Quote[] }) {
     : score < 40 ? '하락 쪽으로 무게가 기울었어요.'
     : score <= 60 ? '아직 뚜렷한 쏠림이 없어요.'
     : score <= 80 ? '상승 쪽으로 힘이 실리고 있어요.' : '강한 상승세에 시장이 달아올랐어요.'
-  return <section className="section-card sentiment">
+  return <section data-tour-id="mood" className="section-card sentiment">
     <div className="pair"><strong>야수 심리 지수</strong><b className="reward">{label}</b></div>
     <div className="pair mood-value">
       <b>{score}<small>점</small></b>
@@ -138,21 +138,23 @@ export function HomeMarket({ market, live, moves, open, trade }: Props) {
   return <>
     <HeatMap quotes={quotes} open={open}/>
     <Sentiment quotes={active}/>
-    <Moves rows={moves}/>
-    <section className="section-card spotlight">
-      <div className="pair"><strong>주목할 종목</strong><button onClick={() => trade()}>전체 종목 보기 ›</button></div>
-      <p>최근 변동성이 큰 종목을 5초마다 골라요.</p>
-      <div className="spark-strip">
-        {leaders.map(({ coin, price, pct, history }) =>
-          <button key={coin.id} onClick={() => open(coin.id)}>
-            <span className="pair"><AssetBadge coin={coin} size={23}/>{coin.ticker}
-              <small>{live ? 'LIVE' : '모의'}</small></span>
-            <strong>{coin.name}</strong>
-            <span className={tone(pct)}><Spark history={history}/></span>
-            <span className="pair">{formatPriceBean(price)}<b className={tone(pct)}>{formatSignedPercent(pct)}</b></span>
-          </button>)}
-      </div>
-      {!leaders.length && <p>거래가 시작되면 차트가 표시돼요.</p>}
-    </section>
+    <div data-tour-id="moves">
+      <Moves rows={moves}/>
+      <section className="section-card spotlight">
+        <div className="pair"><strong>주목할 종목</strong><button data-tour-demo onClick={() => trade()}>전체 종목 보기 ›</button></div>
+        <p>최근 변동성이 큰 종목을 5초마다 골라요.</p>
+        <div className="spark-strip">
+          {leaders.map(({ coin, price, pct, history }) =>
+            <button data-tour-demo key={coin.id} onClick={() => open(coin.id)}>
+              <span className="pair"><AssetBadge coin={coin} size={23}/>{coin.ticker}
+                <small>{live ? 'LIVE' : '모의'}</small></span>
+              <strong>{coin.name}</strong>
+              <span className={tone(pct)}><Spark history={history}/></span>
+              <span className="pair">{formatPriceBean(price)}<b className={tone(pct)}>{formatSignedPercent(pct)}</b></span>
+            </button>)}
+        </div>
+        {!leaders.length && <p>거래가 시작되면 차트가 표시돼요.</p>}
+      </section>
+    </div>
   </>
 }

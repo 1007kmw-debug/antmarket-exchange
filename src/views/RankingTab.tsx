@@ -22,7 +22,7 @@ function metricTone(row: Standing, metric: number) {
 }
 
 function Podium({ rows, metric }: { rows: Standing[]; metric: number }) {
-  return <div className="candle-stage">
+  return <div data-tour-id="podium" className="candle-stage">
     {[3, 2, 1].map(place => {
       const row = rows[place - 1]
       return <div key={place} className={`candle-slot place-${place} ${!row ? 'empty' : row.profit < 0 ? 'bear' : 'bull'}`}>
@@ -53,7 +53,7 @@ export function RankingTab({ league, openDuel }: { league: LeagueUI; openDuel: (
         : <Segments labels={['오늘', '이번 달', '누적']} selected={period} change={changePeriod}/>}
       <Segments labels={['수익률', '수익콩', '예측', '총자산']} selected={metric} change={changeMetric}/>
     </div>
-    <section className="section-card league-summary">
+    <section data-tour-id="contest" className="section-card league-summary">
       <div className="pair"><strong>{['야수 순위', tierLabels[tierIndex] + ' 야수왕 대회', '친구 대결'][scope]}</strong>
         <span className="stat-label">참가 <b>{board ? board.participants + '명' : '—'}</b></span>
       </div>

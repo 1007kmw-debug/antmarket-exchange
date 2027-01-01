@@ -265,6 +265,7 @@ export function MarketTab({
         <button
           type="button"
           role="tab"
+          data-tour-id="graveyard" data-tour-demo
           aria-selected={marketSubTab === 'graveyard'}
           className={`subtab-btn${marketSubTab === 'graveyard' ? ' active' : ''}`}
           onClick={() => setMarketSubTab('graveyard')}
@@ -284,7 +285,7 @@ export function MarketTab({
 
       {marketSubTab === 'active' && (
         <>
-          <div className="filter-bar">
+          <div data-tour-id="filters" className="filter-bar">
             {[
               { id: 'all', label: '전체' },
               { id: 'fav', label: '★ 관심' },
@@ -293,7 +294,7 @@ export function MarketTab({
               { id: 'holding', label: '보유중' }
             ].map(f => (
               <button
-                key={f.id}
+                key={f.id} data-tour-demo
                 type="button"
                 className={`filter-chip${sort === f.id ? ' active' : ''}`}
                 onClick={() => setSort(f.id as SortMode)}
@@ -329,8 +330,8 @@ export function MarketTab({
                 const relistLeft = Math.max(0, Math.ceil((room.relistAt ?? m.nowSec) - m.nowSec))
 
                 return (
-                  <div key={coin.id} className={isDelisted ? 'coin-row delisted' : 'coin-row'}>
-                    <button type="button" className="coin-open" onClick={() => openRoom(coin.id)}>
+                  <div key={coin.id} data-tour-id={index === 0 ? 'quote' : undefined} className={isDelisted ? 'coin-row delisted' : 'coin-row'}>
+                    <button type="button" className="coin-open" data-tour-demo onClick={() => openRoom(coin.id)}>
                       <span className="coin-index tabular">{index + 1}</span>
                       <AssetBadge coin={coin} size={34} />
                       <span className="coin-names">
@@ -439,16 +440,16 @@ export function Graveyard({ m }: { m: MarketState }) {
   const recent = (selected ? m.graveyard.filter(g => g.coinId === selected) : m.graveyard).slice(0, 20)
   if (!recent.length) return <div className="market-hint center-pad">아직 상장폐지된 시즌 기록이 없습니다.</div>
   return <div className="graveyard-list">
-    <div className="grave-filters" role="group" aria-label="상폐 종목">
+    <div data-tour-id="grave-filters" className="grave-filters" role="group" aria-label="상폐 종목">
       {[['', '전체'], ...coins].map(([id, name]) =>
-        <button key={id} className={'filter-chip' + (selected === id ? ' active' : '')}
+        <button key={id} data-tour-demo className={'filter-chip' + (selected === id ? ' active' : '')}
           aria-pressed={selected === id} onClick={() => setFilter(id)}>{name}</button>)}
     </div>
     <Records key={selected} items={recent} initial={6} step={14}>{g => {
       const def = COIN_BY_ID[g.coinId]
       const at = 'delistedAtMs' in g && typeof g.delistedAtMs === 'number'
         ? g.delistedAtMs : Date.now() - (m.nowSec - g.delistedAt) * 1000
-      return <div key={g.coinId + '-' + g.season} className="graveyard-card tabular">
+      return <div key={g.coinId + '-' + g.season} data-tour-id={g === recent[0] ? 'grave-record' : undefined} className="graveyard-card tabular">
         <div className="graveyard-head">
           <strong className="graveyard-title">
             {def && <AssetBadge coin={def} size={22} />}

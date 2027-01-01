@@ -42,7 +42,7 @@ export function InviteCards({ league }: Props) {
   const result = useLeagueRead<Referral>(league.live ? '/referral/me' : null, league.revision, 30000)
   const invite = result?.data
   return <>
-    <section className="section-card">
+    <section data-tour-id="invite" className="section-card">
       <h3>친구 초대</h3>
       {invite ? <>
         <p>친구가 내 코드를 등록하면 둘 다 {formatBean(invite.reward)}을 받아요.</p>
@@ -86,7 +86,7 @@ function ContestSummary({ league, rank, hidden }: Pick<Links, 'league' | 'rank'>
   return <div className="contest-tracks">
     {league.contest.tiers.map(track => {
       const i = tiers.indexOf(track.tier)
-      return <button key={track.tier} className="pair" onClick={() => {
+      return <button data-tour-demo key={track.tier} className="pair" onClick={() => {
         league.changeTier(i)
         rank(1)
       }}>
@@ -141,16 +141,16 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
   const { now, duel } = league
   const coin = market.activeCoins.find(c => c.id === prediction?.coinId)
   const room = coin && market.rooms[coin.id]
-  return <>
+  return <div data-tour-id="games">
     <section className="section-card league-open">
       <h3><TrophyNavIcon size={18}/> 열린 대회 · 대결</h3>
       <ContestSummary league={league} rank={rank}/>
-      <button className="pair" onClick={openDuel}><b>친구와 대결하기</b>
+      <button data-tour-demo className="pair" onClick={openDuel}><b>친구와 대결하기</b>
         <span>{duel?.status === 'active' ? '진행 중' : duel?.status === 'waiting' ? '코드 확인' : '코드 입장 · 만들기'} ›</span>
       </button>
     </section>
     <section className="section-card prediction">
-      <button className="pair" aria-expanded={!folded} onClick={() => fold(!folded)}>
+      <button className="pair" data-tour-demo aria-expanded={!folded} onClick={() => fold(!folded)}>
         <strong><WaveBoltIcon size={18}/>오늘의 방향 예측</strong><span>{folded ? '펼치기' : '접기'}</span>
       </button>
       {!folded && (prediction ? <>
@@ -181,5 +181,5 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
             ? <><b className="reward">+{formatBean(prediction.previous.bonus)}</b> 지급</> : '다음 적중에 도전하세요'}</p>}
       </> : <p>{result?.failed ? '예측 기록을 다시 불러올게요.' : league.message}</p>)}
     </section>
-  </>
+  </div>
 }

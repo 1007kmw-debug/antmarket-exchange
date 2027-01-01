@@ -199,3 +199,15 @@ button.pair { text-align: left; }
   border: 1px solid var(--line-soft);
 }
 .room-view { background: var(--canvas); }
+
+.lobby-home .vault .tour-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 18px;
+  background: var(--brand-gold-soft);
+  padding: 7px 10px;
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 12px;
+}

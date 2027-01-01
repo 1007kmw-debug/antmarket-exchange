@@ -1,0 +1,102 @@
+.tour-menu p, .tour-card p { color: var(--text-2); font-size: 14px; line-height: 1.55; word-break: keep-all; }
+.tour-start, .tour-actions button:last-child {
+  background: linear-gradient(110deg, #ffd477, #ffb139);
+  color: #382509;
+  font-weight: 800;
+  border-radius: 13px;
+}
+.tour-start { width: 100%; padding: 14px; margin: 14px 0 6px; }
+.tour-chapter {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 0;
+  font-size: 14px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.tour-chapter b, .tour-bar b {
+  color: var(--accent);
+  background: var(--brand-gold-soft);
+  padding: 5px 8px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+.tour-chapter span { margin-left: auto; font-size: 12px; color: var(--accent); font-weight: 700; }
+.app-shell:has(.tour-layer) .lobby {
+  scroll-padding-bottom: 166px;
+  padding-bottom: 270px;
+}
+/* Keep the paired cards and their controls visible together on compact screens. */
+.app-shell:has(.tour-layer) .lobby-home [data-tour-id="games"] .section-card { padding: 13px 16px; }
+.app-shell:has(.tour-layer) .lobby-home .contest-tracks button { padding: 7px 0; }
+.app-shell:has(.tour-layer) .lobby-home .streak { margin: 8px 0; padding: 9px; }
+.app-shell:has(.tour-layer) .lobby-home .quote-vote { margin: 6px 0; }
+.app-shell:has(.tour-layer) .lobby-home .prediction > p { font-size: 11px; line-height: 1.35; }
+.app-shell:has(.tour-layer) .lobby-home .vote-actions { margin-top: 6px; }
+.app-shell:has(.tour-layer) .lobby-home .vote-meter { margin-top: 8px; }
+.app-shell:has(.tour-layer) .lobby-ranking { padding-top: 42px; scroll-padding-bottom: 100px; }
+.app-shell:has(.tour-layer) .lobby-ranking .league-summary { padding: 14px; }
+.app-shell:has(.tour-layer) .lobby-ranking .my-standing { visibility: hidden; }
+.app-shell:has(.tour-layer) .lobby-portfolio .calendar button { height: 39px; gap: 1px; padding-top: 3px; }
+.app-shell:has(.tour-layer) .lobby-portfolio .profits { padding-block: 12px; }
+.app-shell:has(.tour-layer) .lobby-portfolio .month { margin: 6px 0; }
+.app-shell:has(.tour-layer) .lobby-portfolio { scroll-padding-bottom: 202px; }
+.tour-layer, .tour-shade { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tour-layer {
+  z-index: 100;
+  outline: 0;
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
+  font-variant-numeric: tabular-nums;
+}
+.tour-bar, .tour-card {
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--brand-gold-border);
+  box-shadow: 0 8px 27px #15120a26;
+}
+.tour-bar {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: calc(4px + env(safe-area-inset-top)) 12px 4px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.tour-bar strong { overflow: hidden; text-overflow: ellipsis; }
+.tour-bar span { color: var(--accent); font-size: 12px; font-weight: 800; }
+.tour-bar button { margin-left: auto; font-size: 12px; color: var(--text-2); min-height: 40px; }
+.tour-focus {
+  position: absolute;
+  border-radius: 15px;
+  background: transparent;
+  border: 2px solid #ffbe38;
+  box-shadow: 0 0 16px #ffb01d9c, inset 0 0 8px #ffc45026;
+  touch-action: none;
+}
+.tour-card {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 20px;
+}
+.tour-card > div { padding: 16px 16px 12px; }
+.tour-card h2 { font-size: 17px; font-weight: 800; letter-spacing: -.035em; }
+.tour-card p { margin: 6px 0 12px; font-size: 13px; }
+.tour-actions { display: flex; align-items: center; gap: 6px; }
+.tour-actions span { color: var(--accent); font-size: 12px; font-weight: 750; word-break: keep-all; }
+.tour-actions button {
+  font-size: 13px;
+  font-weight: 700;
+  min-height: 38px;
+  padding: 0 12px;
+  white-space: nowrap;
+  border-radius: 12px;
+}
+.tour-actions button:first-of-type { background: var(--pill); margin-left: auto; }
+.tour-actions button:disabled { opacity: .45; }

@@ -37,21 +37,21 @@ export function ProfitHistory({ days, live }: { days: Map<string, number>, live:
     date: d, x: 8 + (Number(d.slice(-2)) - 1) * 284 / (length - 1), y: 60 - values[i] / max * 50
   }))
   const focus = entries.includes(selected) ? selected : entries.at(-1)
-  return <section className="section-card profits">
+  return <section data-tour-id="calendar" className="section-card profits">
     <div className="pair">
       <strong>날짜별 손익</strong>
       <Segments labels={['달력', '그래프']} selected={view} change={setView}/>
     </div>
     <div className="pair month">
-      <button aria-label="지난달" onClick={() => setOffset(offset - 1)}>‹</button>
+      <button data-tour-demo aria-label="지난달" onClick={() => setOffset(offset - 1)}>‹</button>
       <b>{first.getUTCFullYear()}년 {first.getUTCMonth() + 1}월</b>
-      <button aria-label="다음 달" disabled={!offset} onClick={() => setOffset(offset + 1)}>›</button>
+      <button data-tour-demo aria-label="다음 달" disabled={!offset} onClick={() => setOffset(offset + 1)}>›</button>
     </div>
     {view === 0 ? <div className="calendar">
       {[...'일월화수목금토'].map(day => <small key={day}>{day}</small>)}
       {dates.map((d, i) => {
         const pnl = days.get(d)
-        return <button key={d} style={i ? undefined : { gridColumnStart: first.getUTCDay() + 1 }}
+        return <button data-tour-demo key={d} style={i ? undefined : { gridColumnStart: first.getUTCDay() + 1 }}
           aria-label={pnl == null ? undefined : (i + 1) + '일 ' + formatSignedBean(pnl)}
           disabled={pnl == null} aria-pressed={focus === d} onClick={() => select(d)}
           className={pnl == null ? '' : pnl > 0 ? 'gain' : pnl < 0 ? 'loss' : 'flat'}>
