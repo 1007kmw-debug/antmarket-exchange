@@ -7,19 +7,16 @@ import {
   type SubmitTraderResponse,
   type TraderEntry
 } from '../src/leaderboard.ts'
-import { COIN_BY_ID } from '../src/coins.ts'
 import {
   accountRoute,
   authenticateRequest,
   disallowedText,
-  queryRoomChatMessages,
   type HubSyncEvent
 } from './accounts.ts'
 import type { CopyMode } from '../src/copy.ts'
 import {
   HUB_INSTANCE_NAME,
   MarketHub,
-  ROOM_CHAT_LIMIT,
   type DurableObjectNamespace
 } from './marketHub.ts'
 
@@ -311,26 +308,14 @@ const routes = {
     }
 
     const chatMatch = /^\/api\/chat\/([a-zA-Z0-9_-]{1,32})$/.exec(url.pathname)
-    if (chatMatch && request.method === 'GET') {
-      try {
-        const user = await authenticateRequest(request, env.DB)
-        if (!user) return json({ error: 'Session required' }, 401)
-        const coinId = chatMatch[1].toLowerCase()
-        if (!COIN_BY_ID[coinId]) return json({ error: 'Coin not found' }, 404)
-        const messages = await queryRoomChatMessages(env.DB, user.id, coinId, ROOM_CHAT_LIMIT)
-        return json({ coinId, messages })
-      } catch (error) {
-        console.error('Chat fetch failed', error instanceof Error ? error.name : 'Unknown')
-        return json({ error: 'Database error' }, 500)
-      }
-    }
-
     if (request.method !== 'GET') {
       if (!checkRateLimit(request, 'account')) return json({ error: 'Too many requests' }, 429)
     }
 
     const route = request.method + ' ' + url.pathname
-    if (leagueRoutes.has(route) || ['GET /api/missions', 'GET /api/portfolio', 'GET /api/leaderboard', 'POST /api/orders/open',
+    if ((chatMatch && request.method === 'GET') || route === 'POST /api/chat/like' ||
+      route === 'GET /api/badges/me' || route === 'POST /api/badges/equip' ||
+      leagueRoutes.has(route) || ['GET /api/missions', 'GET /api/portfolio', 'GET /api/leaderboard', 'POST /api/orders/open',
       'POST /api/orders/close', 'POST /api/wallet/rescue',
       'GET /api/wallet/emergency-rescue', 'POST /api/wallet/emergency-rescue'].includes(route) ||
       /^POST \/api\/missions\/[^/]+\/claim$/.test(route) ||

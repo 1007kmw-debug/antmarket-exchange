@@ -1,3 +1,4 @@
+import type { BadgeId } from '../src/chatBadges.ts'
 import { COIN_BY_ID } from '../src/coins.ts'
 import { kst09SessionDay } from '../src/dailyOpen.ts'
 import { INITIAL_SEED, type MarketState } from '../src/engine.ts'
@@ -53,7 +54,7 @@ type Duel = {
   starts: Map<string, Mark>
   final?: Map<string, Mark>
 }
-type Payment = { id: string; user: string; beans: number; at: number }
+type Payment = { id: string; user: string; beans: number; at: number; badges?: BadgeId[] }
 type Outcome = { day: string; direction: Vote | 'flat'; price: number; bonus: number; vote: Vote }
 export type LeagueState = {
   day: string
@@ -167,10 +168,12 @@ export class League {
   private db: D1Database
   private market: MarketState
   private save: (s: LeagueState) => Promise<void>
+  private award: (user: string, badges: BadgeId[]) => Promise<void>
   private notify: (users: string[]) => Promise<void>
 
   constructor(db: D1Database, market: MarketState, save: (s: LeagueState) => Promise<void>,
-    notify: (users: string[]) => Promise<void>) {
+    notify: (users: string[]) => Promise<void>, award: League['award']) {
+    this.award = award
     this.db = db
     this.market = market
     this.save = save
@@ -244,6 +247,8 @@ export class League {
           .bind(id, beans, JSON.stringify({ bonus: id.split(':')[1] }), at, user, id)
       ]))
     }
+    // Badge grants are idempotent and replay with the same settlement outbox.
+    for (const p of s.pending) if (p.badges) await this.award(p.user, p.badges)
     await this.notify([...new Set(s.pending.map(p => p.user))])
     s.pending = []
     await this.save(s)
@@ -284,7 +289,8 @@ export class League {
           streaks.set(user, streak)
           s.hits.set(user, (s.hits.get(user) ?? 0) + 1)
           bonus = predictionReward(prevStreak)
-          s.pending.push({ user, id: 'league:vote:' + predDay + ':' + user, at: predClose, beans: bonus })
+          s.pending.push({ user, id: 'league:vote:' + predDay + ':' + user, at: predClose, beans: bonus,
+            badges: streak >= 3 ? ['streak_3'] : undefined })
         }
         s.results.set(user, { day: predDay, direction, price, vote, bonus })
       }
@@ -306,7 +312,8 @@ export class League {
         for (const row of podium) {
           const winner = [...players.values()].find(p => p.publicId === row.publicId)!
           s.pending.push({ user: winner.id, id: `league:contest:${tier}:${at}:${row.rank}`,
-            at, beans: rewards[tier][row.rank - 1] })
+            at, beans: rewards[tier][row.rank - 1],
+            badges: row.rank === 1 ? ['contest_top3', `${tier}_1st`] : ['contest_top3'] })
         }
         starts.clear()
         if (tier === 'monthly') {

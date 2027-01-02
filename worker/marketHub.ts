@@ -1,3 +1,5 @@
+import { Chat, type ChatMeta } from './chat.ts'
+import type { BadgeProfile } from '../src/chatBadges.ts'
 import { authorizedReset, League, leagueRoutes, resetPath, type LeagueState } from './league.ts'
 import { COIN_BY_ID } from '../src/coins.ts'
 import { observerTalk } from './botTalk.ts'
@@ -80,19 +82,21 @@ export interface ServerWebSocket {
   deserializeAttachment(): unknown
 }
 
-interface LeagueResetTransaction {
+interface StorageTransaction {
   get(key: string): Promise<unknown>
-  put(key: string, value: boolean): Promise<void>
+  put(key: string, value: boolean | ChatMeta): Promise<void>
   delete(key: string): Promise<boolean>
 }
 
 export interface DurableObjectStorage {
-  transaction<T>(run: (tx: LeagueResetTransaction) => Promise<T>): Promise<T>
+  transaction<T>(run: (tx: StorageTransaction) => Promise<T>): Promise<T>
+  get(key: `chat-profile:${string}`): Promise<BadgeProfile | undefined>
+  get(keys: string[]): Promise<Map<string, unknown>>
   get(key: 'league-v1'): Promise<LeagueState | undefined>
   get(key: 'daily-open-v1'): Promise<DailyOpenSnapshot | undefined>
   get(key: 'emergency-rescue-v1'): Promise<EmergencyRescueStore | undefined>
   get(key: string): Promise<Checkpoint | undefined>
-  put(key: string, value: Checkpoint | LeagueState | DailyOpenSnapshot | EmergencyRescueStore): Promise<void>
+  put(key: string, value: ChatMeta | BadgeProfile | Checkpoint | LeagueState | DailyOpenSnapshot | EmergencyRescueStore): Promise<void>
   getAlarm(): Promise<number | null>
   setAlarm(scheduledTime: number | Date): Promise<void>
   deleteAlarm(): Promise<void>
@@ -485,6 +489,7 @@ export class MarketHub {
   private readonly createWebSocketPair: WebSocketPairFactory
   private readonly createUpgradeResponse: (client: ServerWebSocket) => Response
   readonly market: MarketState
+  private readonly chat: Chat
   private readonly league: League
   private readonly trading: Trading
   private readonly dynamics = new MarketDynamics()
@@ -509,7 +514,9 @@ export class MarketHub {
       options.createUpgradeResponse ??
       (client => new Response(null, { status: 101, webSocket: client } as ResponseInit))
     this.market = createMarket('시장', this.random, 'ultra-only')
+    this.chat = new Chat(ctx.storage, this.market, env.DB)
     this.trading = new Trading(env.DB, this.market, this.now, (user, update) => {
+      this.chat.track(user, update)
       for (const ws of this.ctx.getWebSockets()) {
         if (this.getAttachment(ws)?.userId === user) this.send(ws, this.envelope('portfolio.update', update))
       }
@@ -524,6 +531,7 @@ export class MarketHub {
       // Rebuild open-position wallet caches before any later order can spend an old balance.
       await this.trading.restore()
       const recipients = new Set(users)
+      await this.chat.afterRewards(users, user => this.trading.snapshot(user))
       for (const ws of ctx.getWebSockets()) {
         const id = this.getAttachment(ws)?.userId
         if (id && recipients.has(id)) {
@@ -531,7 +539,7 @@ export class MarketHub {
           this.send(ws, this.envelope('portfolio.update', { ...portfolio, reason: 'mission_reward' as const }))
         }
       }
-    })
+    }, (user, badges) => this.chat.award(user, badges))
     this.seedFeedCursors()
   }
 
@@ -695,6 +703,12 @@ export class MarketHub {
           await settleSurvivors(this.env.DB, saved.halts ?? [])
           if (migrating || saved.halts?.length) await this.checkpoint([])
         }
+        this.chat.resetTracking()
+        if (this.trading.active) {
+          const open = await this.env.DB.prepare("SELECT DISTINCT user_id FROM user_positions WHERE status='open'")
+            .bind().all<{ user_id: string }>()
+          for (const { user_id } of open.results) this.chat.track(user_id, await this.trading.snapshot(user_id))
+        }
         this.league.state = await this.ctx.storage.get('league-v1')
         this.dailyOpen = await this.ctx.storage.get('daily-open-v1')
         this.emergencyRescue = (await this.ctx.storage.get(EMERGENCY_RESCUE_STORAGE_KEY)) ?? {}
@@ -702,7 +716,9 @@ export class MarketHub {
       }
       await this.syncDailyOpen(this.now())
       await this.league.advance(this.now())
-      return action()
+      const result = await action()
+      await this.chat.flush()
+      return result
     })
   }
 
@@ -746,6 +762,21 @@ export class MarketHub {
       const data = request.body ? await request.json().catch(() => null) : {}
       if (!data || typeof data !== 'object' || Array.isArray(data)) return reply({ error: 'Invalid payload' }, 400)
       try {
+        if (url.pathname === '/api/badges/me' || url.pathname === '/api/badges/equip') {
+          this.chat.track(user, await this.trading.snapshot(user))
+          await this.chat.flush()
+          return reply(url.pathname.endsWith('/equip')
+            ? await this.chat.equip(user, (data as Record<string, unknown>).badgeId)
+            : await this.chat.profile(user))
+        }
+        if (url.pathname === '/api/chat/like' && request.method === 'POST') {
+          return reply(await this.toggleLike(user, (data as Record<string, unknown>).messageId))
+        }
+        if (url.pathname.startsWith('/api/chat/') && request.method === 'GET') {
+          const coinId = url.pathname.slice('/api/chat/'.length).toLowerCase()
+          if (!Object.hasOwn(COIN_BY_ID, coinId)) return reply({ error: 'Coin not found' }, 404)
+          return reply({ coinId, messages: await this.chatHistory(user, coinId) })
+        }
         if (leagueRoutes.has(request.method + ' ' + url.pathname)) {
           const now = this.now()
           await this.league.advance(now)
@@ -792,6 +823,9 @@ export class MarketHub {
           if (!this.trading.active) await this.checkpoint([])
         }
         const result = await this.trading.request(user, url.pathname, data as Record<string, unknown>)
+        if (url.pathname === '/api/portfolio' && 'positions' in result && result.positions) {
+          this.chat.track(user, { positions: result.positions, wallet: result.wallet })
+        }
         return reply(result)
       } catch (e) {
         if (e instanceof OrderError) return reply({ error: e.message }, 400)
@@ -844,7 +878,9 @@ export class MarketHub {
           { serverTime }
         )
       )
-      this.send(server, this.envelope('portfolio.snapshot', await this.trading.snapshot(userId), { serverTime }))
+      const snapshot = await this.trading.snapshot(userId)
+      this.chat.track(userId, snapshot)
+      this.send(server, this.envelope('portfolio.snapshot', snapshot, { serverTime }))
       this.send(
         server,
         this.envelope('market.snapshot', serializeMarketSnapshot(this.market, serverTime, this.trading, this.dailyOpen?.prices), {
@@ -928,6 +964,7 @@ export class MarketHub {
         return this.dynamics.step(room, this.market.nowSec, ratio, peakEvent.active)
       })
       this.trading.evaluate(pending)
+      this.chat.revalue()
 
       for (let idx = 0; idx < this.market.activeCoins.length; idx++) {
         const prev = before[idx]
@@ -1089,6 +1126,33 @@ export class MarketHub {
     else if (this.league.state) await this.ctx.storage.setAlarm(this.league.deadline)
   }
 
+  private async chatHistory(user: string, coinId: string) {
+    const messages = await queryRoomChatMessages(this.env.DB, user, coinId, ROOM_CHAT_LIMIT)
+    return this.chat.decorate(user, messages)
+  }
+
+  private async canSeeChat(user: string, sender: string, id: string) {
+    await this.ensureModerationLoaded(user)
+    return !this.blockedByUser.get(user)?.has(sender) && !this.reportedByUser.get(user)?.has(id)
+  }
+
+  private async toggleLike(user: string, id: unknown) {
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new OrderError('글을 확인해 주세요.')
+    const row = await this.env.DB.prepare(
+      "SELECT coin_id, sender_id FROM chat_messages WHERE id=? AND status='active'"
+    ).bind(id).first<{ coin_id: string; sender_id: string }>()
+    if (!row || !await this.canSeeChat(user, row.sender_id, id)) throw new OrderError('글을 확인해 주세요.')
+    const { liked, likeCount } = await this.chat.toggle(user, id)
+    const update = { coinId: row.coin_id, messageId: id, likeCount }
+    this.seq++
+    for (const peer of this.ctx.getWebSockets()) {
+      const att = this.getAttachment(peer)
+      if (!att || att.subscribedCoinId !== row.coin_id || !await this.canSeeChat(att.userId, row.sender_id, id)) continue
+      this.send(peer, this.envelope('chat.like', att.userId === user ? { ...update, liked } : update, { seq: this.seq }))
+    }
+    return { ...update, liked }
+  }
+
   webSocketMessage(ws: ServerWebSocket, message: string | ArrayBuffer) {
     return this.serial(() => this.handleMessage(ws, message))
   }
@@ -1141,7 +1205,7 @@ export class MarketHub {
       }
       att.subscribedCoinId = coinId
       ws.serializeAttachment(att)
-      const chat = await queryRoomChatMessages(this.env.DB, att.userId, coinId, ROOM_CHAT_LIMIT)
+      const chat = await this.chatHistory(att.userId, coinId)
       const serverTime = this.now()
       const snap = serializeRoomSnapshot(this.market, coinId, chat, serverTime, this.trading)
       if (!snap) {
@@ -1165,7 +1229,8 @@ export class MarketHub {
         this.sendError(ws, 'INVALID_COIN', '채팅을 보낼 수 없는 종목입니다.', requestId)
         return
       }
-      const senderSide = this.trading.side(att.userId, coinId) ?? sanitizePublicSide(payload.senderSide)
+      const held = this.trading.side(att.userId, coinId)
+      const senderSide = held ?? sanitizePublicSide(payload.senderSide)
       if (senderSide === null) {
         this.sendError(ws, 'INVALID_PAYLOAD', '잘못된 포지션 표기입니다.', requestId)
         return
@@ -1183,10 +1248,20 @@ export class MarketHub {
         this.sendError(ws, 'CHAT_COOLDOWN', `${waitSec}초 후 다시 전송할 수 있습니다.`, requestId)
         return
       }
+      let meta: ChatMeta
+      try {
+        meta = await this.chat.metadata(att.userId, coinId, room.roundNum,
+          held ? (await this.trading.snapshot(att.userId)).positions : [], payload.attachPosition === true, nowMs)
+      } catch (e) {
+        if (!(e instanceof OrderError)) throw e
+        this.sendError(ws, 'INVALID_PAYLOAD', e.message, requestId)
+        return
+      }
       this.lastChatAtByUser.set(att.userId, nowMs)
 
       // Pure conversation channel: never modifies room.shillBoost or room.sellPressure.
       const msgDto: ChatMessageDto = {
+        ...meta, liked: false,
         id: crypto.randomUUID(),
         coinId,
         season: room.roundNum,
@@ -1197,6 +1272,7 @@ export class MarketHub {
         createdAt: nowMs
       }
 
+      await this.chat.save(msgDto.id, meta)
       await this.env.DB.prepare(
         `INSERT INTO chat_messages (id, coin_id, season, sender_id, sender_nickname, sender_side, text, created_at, status)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')`
@@ -1218,15 +1294,8 @@ export class MarketHub {
       for (const peer of sockets) {
         const peerAtt = this.getAttachment(peer)
         if (!peerAtt || peerAtt.subscribedCoinId !== coinId) continue
-        await this.ensureModerationLoaded(peerAtt.userId)
-        const blocked = this.blockedByUser.get(peerAtt.userId)
-        if (blocked && (blocked.has(att.publicId) || blocked.has(att.userId))) {
-          continue
-        }
-        const reported = this.reportedByUser.get(peerAtt.userId)
-        if (reported && reported.has(msgDto.id)) {
-          continue
-        }
+        if (!await this.canSeeChat(peerAtt.userId, att.publicId, msgDto.id) ||
+          this.blockedByUser.get(peerAtt.userId)?.has(att.userId)) continue
         this.send(
           peer,
           this.envelope('chat.message', msgDto, {

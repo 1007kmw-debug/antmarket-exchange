@@ -1,3 +1,7 @@
+import type { BadgeId, BadgeProfile } from './chatBadges'
+import type { ChatLike } from '../worker/contract'
+export type { BadgeId, BadgeProfile } from './chatBadges'
+export type { ChatLike, PositionCard } from '../worker/contract'
 import { apiBase, authHeaders, clearSession, marketSocket, rememberSession, restoreSession, wsBase } from './aitBridge.ts'
 export { clearSession as clearStoredSession }
 import {
@@ -305,6 +309,11 @@ export const unblockUser = (publicId: string) =>
   requestApi<Success>('/me/blocks/' + encodeURIComponent(publicId), 'DELETE')
 export const reportMessage = (messageId: string, reason: ReportReason) =>
   requestApi<Success>('/chat/reports', 'POST', { messageId, reason })
+export const fetchChatBadges = () => requestApi<BadgeProfile>('/badges/me')
+export const equipChatBadge = (badgeId: BadgeId | null) =>
+  requestApi<BadgeProfile>('/badges/equip', 'POST', { badgeId })
+export const toggleChatLike = (messageId: string) =>
+  requestApi<ChatLike>('/chat/like', 'POST', { messageId })
 export const fetchRoomChat = (coinId: string) =>
   requestApi<RoomChatResponse>('/chat/' + encodeURIComponent(coinId))
 
@@ -321,7 +330,7 @@ export type MarketSocketOptions = {
 export type MarketSocketClient = {
   subscribe: (coinId: string, requestId?: string) => boolean
   unsubscribe: (coinId?: string, requestId?: string) => boolean
-  sendChat: (coinId: string, text: string, senderSide?: PublicSide, requestId?: string) => boolean
+  sendChat: (coinId: string, text: string, senderSide?: PublicSide, requestId?: string, attachPosition?: boolean) => boolean
   ping: (requestId?: string) => boolean
   close: (code?: number, reason?: string) => void
   readyState: () => number
@@ -406,13 +415,13 @@ export function connectMarketSocket(options: MarketSocketOptions = {}): MarketSo
         serverTime: Date.now(),
         payload: coinId ? { coinId } : {}
       }),
-    sendChat: (coinId, text, senderSide, requestId) =>
+    sendChat: (coinId, text, senderSide, requestId, attachPosition) =>
       send({
         v: WS_PROTOCOL_VERSION,
         type: 'chat.send',
         requestId,
         serverTime: Date.now(),
-        payload: senderSide ? { coinId, text, senderSide } : { coinId, text }
+        payload: { coinId, text, senderSide, attachPosition }
       }),
     ping: requestId =>
       send({ v: WS_PROTOCOL_VERSION, type: 'ping', requestId, serverTime: Date.now(), payload: { ts: Date.now() } }),

@@ -92,7 +92,9 @@ export function createFixture(t, options = {}) {
         for (const [key, value] of staged) checkpoints.set(key, value)
         return result
       },
-      get: async key => structuredClone(checkpoints.get(key)),
+      get: async key => structuredClone(Array.isArray(key)
+        ? new Map(key.filter(k => checkpoints.has(k)).map(k => [k, checkpoints.get(k)]))
+        : checkpoints.get(key)),
       put: async (key, value) => { checkpoints.set(key, structuredClone(value)) },
       getAlarm: async () => scheduledAlarm,
       setAlarm: async at => {

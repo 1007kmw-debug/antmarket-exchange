@@ -1,3 +1,4 @@
+import type { BadgeId } from '../src/chatBadges.ts'
 import type { CopyMode } from '../src/copy.ts'
 import type { MissionId } from '../src/missions.ts'
 import type { PeakEventState } from './peakEvents.ts'
@@ -251,7 +252,25 @@ export type PublicUpcomingCoinDto = {
   relistAt: number | null
 }
 
+export type PositionCard = {
+  status: 'open' | 'closed'
+  coinId: string
+  season: number
+  side: PublicSide
+  leverage: number
+  pnl: number
+  returnPct: number
+  asOf: number
+}
+
+export type ChatLike = { messageId: string; coinId: string; likeCount: number; liked?: boolean }
+
 export type ChatMessageDto = {
+  badgeId?: BadgeId | null
+  holdingSide?: PublicSide | null
+  positionCard?: PositionCard | null
+  likeCount?: number
+  liked?: boolean
   id: string
   coinId: string
   season: number
@@ -365,11 +384,12 @@ export type ServerWsMessage =
   | WsEnvelope<'room.delisted', RoomDelistedPayload>
   | WsEnvelope<'room.relisted', RoomRelistedPayload>
   | WsEnvelope<'chat.message', ChatMessageDto>
+  | WsEnvelope<'chat.like', ChatLike>
   | WsEnvelope<'pong', PongPayload>
   | WsEnvelope<'error', WsErrorPayload>
 
 export type ClientWsMessage =
   | WsEnvelope<'room.subscribe', { coinId: string }>
   | WsEnvelope<'room.unsubscribe', { coinId?: string }>
-  | WsEnvelope<'chat.send', { coinId: string; text: string; senderSide?: PublicSide }>
+  | WsEnvelope<'chat.send', { coinId: string; text: string; senderSide?: PublicSide; attachPosition?: boolean }>
   | WsEnvelope<'ping', { ts?: number }>
