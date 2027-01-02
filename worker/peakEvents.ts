@@ -5,14 +5,14 @@ const minute = 60_000
 const day = 1440 * minute
 const kst = 540 * minute
 const sectors: CoinTheme[] = ['semi', 'platform', 'crypto', 'bigtech']
-const schedule = [
+export const peakSchedule = [
   { id: 'bell', title: '국장 개장 벨', timeLabel: '09:00', start: 540, duration: 2 },
   { id: 'earnings', title: '점심장 실적 속보', timeLabel: '12:30', start: 750, duration: 2 },
   { id: 'whale', title: '퇴근길 고래 경보', timeLabel: '18:30', start: 1110, duration: 2 },
   { id: 'fomc', title: '미장 개장 · 가상 FOMC', timeLabel: '22:30', start: 1350, duration: 3 }
 ] as const
 
-type Slot = typeof schedule[number]
+type Slot = typeof peakSchedule[number]
 type EventLabel = Pick<Slot, 'id' | 'title' | 'timeLabel'>
 export type ActivePeak = EventLabel & {
   subtitle: string
@@ -56,7 +56,7 @@ export function getPeakEventState(serverTimeMs: number): PeakEventState {
   const date = Math.floor((serverTimeMs + kst) / day)
   const midnight = date * day - kst
   let active: ActivePeak | null = null
-  for (const slot of schedule) {
+  for (const slot of peakSchedule) {
     const { id, title, timeLabel } = slot
     const startsAtMs = midnight + slot.start * minute
     if (serverTimeMs < startsAtMs) {
@@ -67,7 +67,7 @@ export function getPeakEventState(serverTimeMs: number): PeakEventState {
       active = { id, title, timeLabel, ...details(id, date), endsAtMs, remainingMs: endsAtMs - serverTimeMs }
     }
   }
-  const { id, title, timeLabel, start } = schedule[0]
+  const { id, title, timeLabel, start } = peakSchedule[0]
   const startsAtMs = midnight + day + start * minute
   return { active, next: { id, title, timeLabel, startsAtMs, remainingMs: startsAtMs - serverTimeMs } }
 }

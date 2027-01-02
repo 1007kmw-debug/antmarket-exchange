@@ -1,5 +1,6 @@
 import { Metric, Records } from './Records'
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
+import { peakSchedule, type PeakEventState } from '../../worker/peakEvents'
 import { COIN_BY_ID } from '../coins'
 import {
   COUNTDOWN_SEC,
@@ -19,7 +20,7 @@ import {
   resolveNoticeDirection,
   type MarketBalanceInput
 } from '../marketSummary'
-import { AssetBadge, LockIcon, MissionIcon, StarIcon } from '../Icons'
+import { AssetBadge, LockIcon, MissionIcon, StarIcon, WaveBoltIcon } from '../Icons'
 import { formatSignedBean } from '../uiFormat'
 
 export type MarketSubTab = 'active' | 'graveyard' | 'upcoming'
@@ -55,7 +56,57 @@ function ThemeBoltIcon() {
   )
 }
 
-type Props = {
+const peakNotes = {
+  bell: '반도체·AI, 국내 플랫폼 변동성 확대',
+  earnings: '무작위 한 섹터에 어닝 서프라이즈 또는 쇼크',
+  whale: '디지털자산과 고위험 종목의 수급 변동 확대',
+  fomc: '빅테크 중심으로 전 종목에 강한 상승·하락 충격'
+}
+
+type PeakProps = { peak: PeakEventState; now: number }
+
+function PeakAccordion({ peak: { active, next }, now }: PeakProps) {
+  const [open, setOpen] = useState(false)
+  const panelId = useId()
+  const event = active ?? next
+  const seconds = Math.max(0, Math.ceil(((active?.endsAtMs ?? next.startsAtMs) - now) / 1000))
+  const parts = [Math.floor(seconds / 60) % 60, seconds % 60]
+  if (!active) parts.unshift(Math.floor(seconds / 3600))
+  const clock = parts.map(n => String(n).padStart(2, '0')).join(':')
+
+  return <section className={`peak-strip${active ? ' is-live' : ''}`} aria-label="매일 빅 이벤트 일정">
+    <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(v => !v)}>
+      <span className="peak-label">
+        {active ? <i aria-hidden="true"/> : <WaveBoltIcon size={14}/>}
+        {active ? 'LIVE' : '다음 빅 이벤트'} ·
+      </span>
+      <span className="peak-title">{event.timeLabel} {event.title}</span>
+      <strong>{clock}</strong>
+      <ExpandChevronIcon/>
+    </button>
+    <div className="peak-panel" id={panelId} aria-hidden={!open}>
+      <div>
+        <h4>매일 열리는 빅 이벤트 <span>한국 시간 · KST</span></h4>
+        <ol>
+          {peakSchedule.map(slot => {
+            const live = slot.id === active?.id
+            const badge = live ? '진행 중' : slot.id === next.id ? '다음' : null
+            return <li key={slot.id} className={live ? 'live' : badge ? 'next' : undefined}>
+              <time>{slot.timeLabel}</time>
+              <div>
+                <b>{slot.title}</b> <small>· {slot.duration}분</small>
+                {badge && <em>{badge}</em>}
+                <p>{peakNotes[slot.id]}</p>
+              </div>
+            </li>
+          })}
+        </ol>
+      </div>
+    </div>
+  </section>
+}
+
+type Props = PeakProps & {
   m: MarketState
   equity: number
   balance: MarketBalanceInput
@@ -73,6 +124,8 @@ type Props = {
 
 export function MarketTab({
   m,
+  peak,
+  now,
   equity,
   balance,
   favorites,
@@ -290,6 +343,7 @@ export function MarketTab({
         </button>
       </div>
 
+      <PeakAccordion peak={peak} now={now}/>
       {marketSubTab === 'active' && (
         <>
           <div data-tour-id="filters" className="filter-bar">

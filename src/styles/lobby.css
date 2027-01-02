@@ -36,18 +36,26 @@
 }
 .lobby .section-card { padding: 19px; }
 .peak-strip {
-  display: flex;
-  gap: 5px;
-  align-items: center;
   width: 100%;
-  min-height: 44px;
-  margin-bottom: 12px;
-  padding: 0 12px;
+  margin-bottom: 9px;
+  overflow: hidden;
   border: 1px solid var(--brand-gold-border);
   border-radius: 14px;
   background: linear-gradient(105deg, var(--brand-gold-soft), transparent 75%), var(--card);
   color: var(--text);
-  font-size: clamp(11px, 3.1vw, 13px);
+  font-variant-numeric: tabular-nums;
+}
+.peak-strip > button {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-size: clamp(11px, 3vw, 12px);
   font-weight: 600;
   letter-spacing: -.035em;
   white-space: nowrap;
@@ -57,18 +65,60 @@
 .peak-title { overflow: hidden; text-overflow: ellipsis; }
 .peak-strip strong { margin-left: auto; color: var(--accent); letter-spacing: 0; font-weight: 800; }
 .peak-strip.is-live { background: linear-gradient(100deg, var(--up-soft), var(--brand-gold-soft)), var(--card); }
-.peak-strip.is-live:active { transform: scale(.99); }
+.peak-strip > button:active { background: var(--brand-gold-soft); }
+.peak-strip > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: 14px; }
+.peak-strip > button > svg { flex: none; color: var(--text-2); }
+.peak-strip > button[aria-expanded=true] > svg { transform: rotate(180deg); }
+.peak-panel { display: grid; grid-template-rows: 0fr; opacity: 0; }
+.peak-panel[aria-hidden=false] { grid-template-rows: 1fr; opacity: 1; }
+.peak-panel > div { overflow: hidden; min-height: 0; background: var(--card); }
+.peak-panel h4 {
+  display: flex;
+  justify-content: space-between;
+  padding: 12px 14px 6px;
+  margin: 0;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12px;
+}
+.peak-panel h4 span, .peak-panel small { color: var(--muted); font-size: 11px; font-weight: 500; }
+.peak-panel ol { list-style: none; margin: 0; padding: 0 6px 6px; }
+.peak-panel li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px 8px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.peak-panel time { color: var(--text-2); font-weight: 700; }
+.peak-panel p { margin: 3px 0 0; color: var(--text-2); font-size: 11.5px; line-height: 1.4; word-break: keep-all; }
+.peak-panel em {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 6px;
+  border-radius: 10px;
+  background: var(--card);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 800;
+}
+.peak-panel .next { background: var(--brand-gold-soft); }
+.peak-panel .live { background: var(--up-soft); }
+.peak-panel .next time, .peak-panel .next em { color: var(--accent); }
+.peak-panel .live time, .peak-panel .live em { color: var(--up-text); }
 .peak-strip.is-live .peak-label { color: var(--up-text); }
 .peak-label i { width: 7px; height: 7px; margin-right: 3px; background: currentColor; border-radius: 50%; }
 @media (prefers-reduced-motion: no-preference) {
   .peak-label i { animation: peak-pulse 1.8s ease-out infinite; }
+  .peak-panel { transition: grid-template-rows .24s ease, opacity .2s ease; }
+  .peak-strip > button > svg { transition: transform .24s ease; }
 }
 @keyframes peak-pulse {
   from { box-shadow: 0 0 0 0 var(--up-soft); }
   to { box-shadow: 0 0 0 7px transparent; }
 }
 @media (max-width: 360px) {
-  .peak-strip { padding: 0 8px; gap: 3px; }
+  .peak-strip > button { padding: 0 6px; gap: 2px; }
   .peak-label { gap: 2px; }
 }
 .lobby .section-card h3, .pair > strong {
