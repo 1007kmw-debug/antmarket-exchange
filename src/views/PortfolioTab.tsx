@@ -1,5 +1,5 @@
 import { Metric, Records, pnlTone } from './Records'
-import { useState, type ComponentProps } from 'react'
+import { useMemo, useState, type ComponentProps } from 'react'
 import { AccountLinks } from './LeagueCards'
 import { kstTodayKey } from '../leaderboard'
 import type { MarketBalanceInput } from '../marketSummary'
@@ -49,17 +49,20 @@ export function PortfolioTab({
 }: Props) {
   const [hidden, hide] = useState(false)
   const [segment, setSegment] = useState(0)
-  const days = isServerMode ? new Map<string, number>() : dailyPnl
-  if (isServerMode) {
+  const days = useMemo(() => {
+    if (!isServerMode) return dailyPnl
+    const days = new Map<string, number>()
     for (const receipt of serverRecentTrades) {
       const row = receiptToHistoryRow(receipt, id => id)
       if (row.kind !== 'exit' || row.pnl == null) continue
       const day = kstTodayKey(row.createdAt)
       days.set(day, (days.get(day) ?? 0) + row.pnl)
     }
-  }
+    return days
+  }, [isServerMode, dailyPnl, serverRecentTrades])
   const { cashBeans, activeMarginBeans, unrealizedPnl, openPositionCount, winCount, lossCount } = balance
-  const today = days.get(kstTodayKey())
+  const date = kstTodayKey()
+  const today = days.get(date)
   const realized = serverWallet?.realizedPnl ?? m.player.realizedPnl
   const selectedPnl = segment === 1 ? today : realized
   const summary = segment === 0
@@ -122,7 +125,7 @@ export function PortfolioTab({
         </div>
       </section>
       {!hidden && <>
-        <ProfitHistory days={days} live={isServerMode}/>
+        <ProfitHistory days={days} live={isServerMode} today={date}/>
 
         <div className="section-card">
           <h3>보유 포지션</h3>

@@ -1,6 +1,5 @@
 import { Metric } from './Records'
-import { useState } from 'react'
-import { kstTodayKey } from '../leaderboard'
+import { memo, useState } from 'react'
 import { formatSignedBean } from '../uiFormat'
 import { Segments } from './Lobby'
 
@@ -19,11 +18,12 @@ function compactPnl(value: number) {
   return formatSignedBean(value)
 }
 
-export function ProfitHistory({ days, live }: { days: Map<string, number>, live: boolean }) {
+export const ProfitHistory = memo(function ProfitHistory({ days, live, today }: {
+  days: Map<string, number>, live: boolean, today: string
+}) {
   const [view, setView] = useState(0)
   const [offset, setOffset] = useState(0)
   const [selected, select] = useState('')
-  const today = kstTodayKey()
   const first = new Date(today.slice(0, 7) + '-01T00:00:00Z')
   first.setUTCMonth(first.getUTCMonth() + offset)
   const month = first.toISOString().slice(0, 7)
@@ -77,4 +77,5 @@ export function ProfitHistory({ days, live }: { days: Map<string, number>, live:
     </div> : <p className="muted-empty">이달에 기록된 청산 손익이 없어요.</p>}
     <p>{live ? '최근 거래 내역' : '이번 실행 중 기록한 청산'} 기준 · 한국 시간</p>
   </section>
-}
+// Offline P&L is updated in place, so only skip unchanged server snapshots.
+}, (prev, next) => prev.live && next.live && prev.days === next.days && prev.today === next.today)

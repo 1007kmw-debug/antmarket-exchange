@@ -625,57 +625,6 @@
   word-break: keep-all;
 }
 
-.mission-list {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  max-height: 55dvh;
-  overflow-y: auto;
-}
-
-.mission-card {
-  padding: 10px 11px;
-  border-radius: 11px;
-  border: 1px solid var(--line);
-  background: var(--pill);
-}
-
-.mission-card.ready {
-  border-color: var(--brand-gold-border);
-  background: var(--brand-gold-soft);
-}
-
-.mission-card.claimed .mission-reward {
-  color: var(--text-2);
-}
-
-.mission-card-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.mission-card-top strong {
-  display: block;
-  font-size: 12.5px;
-  font-weight: 900;
-}
-
-.mission-card-top p {
-  margin: 2px 0 0;
-  font-size: 11px;
-  color: var(--text-2);
-  word-break: keep-all;
-}
-
-.mission-reward {
-  font-size: 11px;
-  font-weight: 900;
-  color: var(--brand-gold);
-  white-space: nowrap;
-}
-
 .mission-row-list {
   display: flex;
   flex-direction: column;
@@ -1037,8 +986,6 @@
   color: var(--brand-gold);
 }
 
-.portfolio-title { font-size: 14.5px; font-weight: 900; margin-bottom: 10px; }
-.portfolio-actions { display: flex; flex-direction: column; gap: 8px; }
 
 .stat-grid {
   display: grid;
@@ -1103,108 +1050,6 @@
   font-size: 12.5px;
   font-weight: 900;
 }
-
-.rank-summary { font-size: 11.5px; color: var(--text-2); }
-
-.rank-head-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.rank-head-row h3 {
-  margin: 0;
-}
-
-.rank-refresh-btn {
-  padding: 4px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--pill);
-  color: var(--text-2);
-  font-size: 11px;
-  font-weight: 800;
-  white-space: nowrap;
-}
-
-.rank-refresh-btn:disabled {
-  opacity: 0.5;
-}
-
-.rank-my-card {
-  margin-top: 10px;
-  padding: 10px;
-  border-radius: 12px;
-  border: 1px solid var(--brand-gold-border);
-  background: var(--brand-gold-soft);
-}
-
-.rank-my-main {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.rank-my-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
-.rank-my-badge {
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--brand-gold-border);
-  color: var(--brand-gold);
-  font-size: 11.5px;
-  font-weight: 900;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.rank-my-note {
-  margin-top: 6px;
-  font-size: 10.5px;
-  color: var(--muted);
-  font-weight: 700;
-}
-
-.rank-queue-line {
-  margin-top: 8px;
-  padding: 7px 10px;
-  border-radius: 9px;
-  background: var(--pill);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 11.5px;
-  color: var(--text-2);
-}
-
-.rank-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 8px;
-  border-radius: 10px;
-  background: var(--pill);
-  margin-bottom: 6px;
-  border: 1px solid transparent;
-}
-
-.rank-item.is-me { border-color: var(--brand-gold-border); background: var(--brand-gold-soft); }
-.rank-num { width: 24px; text-align: center; font-weight: 900; font-size: 13.5px; color: var(--muted); }
-.rank-num.top { color: var(--brand-gold); }
-.rank-user { flex: 1; min-width: 0; }
-.rank-name { font-size: 13px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rank-title, .rank-sub { font-size: 10px; color: var(--muted); }
-.rank-score { text-align: right; font-size: 12.5px; font-weight: 900; }
 
 .perk-row {
   padding: 9px 10px;

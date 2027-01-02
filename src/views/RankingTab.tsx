@@ -1,5 +1,5 @@
 import { Metric, pnlTone } from './Records'
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { formatBean, formatCompactBean } from '../currency'
 import { formatSignedBean } from '../uiFormat'
 import { tiers, tierLabels, rate, timeLeft, useLeagueRead, type Board, type LeagueUI, type Standing } from '../leagueApi'
@@ -37,7 +37,7 @@ function Medal({ place }: { place: number }) {
   </svg>
 }
 
-function Podium({ rows, metric }: { rows: Standing[]; metric: number }) {
+const Podium = memo(function Podium({ rows, metric }: { rows: Standing[]; metric: number }) {
   return <div data-tour-id="podium" className="podium tabular">
     {[2, 1, 3].map(place => {
       const row = rows[place - 1]
@@ -56,7 +56,7 @@ function Podium({ rows, metric }: { rows: Standing[]; metric: number }) {
       </div>
     })}
   </div>
-}
+})
 
 export function RankingTab({ league, openDuel }: { league: LeagueUI; openDuel: () => void }) {
   const { scope, select, tierIndex, changeTier, period, changePeriod, contest, duel, live, now } = league

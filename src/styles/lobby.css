@@ -331,9 +331,6 @@ button.pair { text-align: left; }
   padding: 8px;
 }
 .medal, .eye { display: inline-grid; place-items: center; }
-.rank-preview { text-align: center; padding: 42px 8px; }
-.rank-preview h3 { justify-content: center; margin-top: 18px !important; }
-.rank-preview .medal { padding: 16px; border-radius: 50%; }
 .accounts { margin-bottom: 12px; }
 .accounts button { background: var(--card); font-size: 13px; border-radius: 24px; }
 .accounts button[aria-pressed=true] { border: 1px solid var(--brand-gold-border); border-radius: 24px; }

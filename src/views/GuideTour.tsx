@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
+import { startTransition, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { advance, begin, chapters, placeCard, spotlight, steps, type Box, type GuidePage, type Progress, type Step } from '../guide'
 import { BottomSheet } from '../sheets/BottomSheet'
 import '../styles/guideTour.css'
@@ -19,8 +19,11 @@ export default function GuideTour({ direct, navigate, close, finish }: Props) {
   const [progress, setProgress] = useState<Progress | null>(() => direct ? begin() : null)
   const [completed, setCompleted] = useState(completedChapters)
   const visit = (next: Progress) => {
-    navigate(steps[next.index].page)
-    setProgress(next)
+    // Measure only after the destination and its coach mark commit together.
+    startTransition(() => {
+      navigate(steps[next.index].page)
+      setProgress(next)
+    })
   }
   const move = (direction: 1 | -1) => {
     if (!progress) return

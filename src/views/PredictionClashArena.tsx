@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useRef } from 'react'
 import bullUrl from '../assets/yasu-bull-clash.webp'
 import bearUrl from '../assets/yasu-bear-clash.webp'
 
@@ -135,6 +135,7 @@ function mountArena(canvas: HTMLCanvasElement, initial: number) {
 
   function draw(now: number) {
     frame = 0
+    if (disposed || !visible || document.hidden) return
     if (!motion.matches && last && now - last < 32) {
       frame = requestAnimationFrame(draw)
       return
@@ -160,6 +161,7 @@ function mountArena(canvas: HTMLCanvasElement, initial: number) {
     } else frame = requestAnimationFrame(draw)
   }
   const resize = new ResizeObserver(([entry]) => {
+    if (disposed) return
     width = entry.contentRect.width
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
     canvas.width = Math.round(width * dpr)
@@ -168,6 +170,7 @@ function mountArena(canvas: HTMLCanvasElement, initial: number) {
     sync()
   })
   const visibility = new IntersectionObserver(([entry]) => {
+    if (disposed) return
     visible = entry.isIntersecting
     sync()
   })
@@ -199,7 +202,7 @@ function mountArena(canvas: HTMLCanvasElement, initial: number) {
   }
 }
 
-export function PredictionClashArena({ longPct, participants, userVote, impactNonce = 0, impactSide }: Props) {
+export const PredictionClashArena = memo(function PredictionClashArena({ longPct, participants, userVote, impactNonce = 0, impactSide }: Props) {
   const pct = participants > 0 && Number.isFinite(longPct) ? clamp(longPct, 0, 100) : 50
   const target = clamp(pct / 100, 0.18, 0.82)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -224,4 +227,4 @@ export function PredictionClashArena({ longPct, participants, userVote, impactNo
     </div>
     <canvas ref={canvas} aria-hidden="true" />
   </div>
-}
+})

@@ -1,6 +1,6 @@
 import { isAit, subscribeBack } from './aitBridge'
 import type { GuidePage } from './guide'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { COIN_BY_ID } from './coins'
 import { COPY, DEFAULT_COPY_MODE } from './copy'
 import {
@@ -135,28 +135,29 @@ import {
   WalletNavIcon
 } from './Icons'
 import { formatSignedBean, parseOrderInput } from './uiFormat'
-import { EntrySheet } from './sheets/EntrySheet'
-import { ManageSheet } from './sheets/ManageSheet'
-import { OrderSheet } from './sheets/OrderSheet'
-import { SwitcherSheet } from './sheets/SwitcherSheet'
-import { MissionSheet } from './sheets/MissionSheet'
-import { ChatActionSheet } from './sheets/ChatActionSheet'
-import { BlockListSheet } from './sheets/BlockListSheet'
-import { LiquidationDetailSheet } from './sheets/LiquidationDetailSheet'
 import { ChartTab } from './views/ChartTab'
 import { PositionTab, type OrderFilter } from './views/PositionTab'
 import { InfoTab } from './views/InfoTab'
 import { TalkTab } from './views/TalkTab'
 import { MarketTab, type MarketSubTab, type SortMode } from './views/MarketTab'
-import { PortfolioTab } from './views/PortfolioTab'
 import { MoveLog } from './homeMarket'
 import { HomeMarket } from './views/HomeMarket'
-import { RankingTab } from './views/RankingTab'
 import { DuelSheet, InviteCards, LeagueHome } from './views/LeagueCards'
 import { useLeague } from './leagueApi'
-import { HomeTab, MoreTab } from './views/Lobby'
+import { HomeTab } from './views/Lobby'
 import { BottomSheet, ModalHeader, SheetCloseButton } from './sheets/BottomSheet'
 
+const EntrySheet = lazy(() => import('./sheets/EntrySheet').then(m => ({ default: m.EntrySheet })))
+const ManageSheet = lazy(() => import('./sheets/ManageSheet').then(m => ({ default: m.ManageSheet })))
+const OrderSheet = lazy(() => import('./sheets/OrderSheet').then(m => ({ default: m.OrderSheet })))
+const SwitcherSheet = lazy(() => import('./sheets/SwitcherSheet').then(m => ({ default: m.SwitcherSheet })))
+const MissionSheet = lazy(() => import('./sheets/MissionSheet').then(m => ({ default: m.MissionSheet })))
+const ChatActionSheet = lazy(() => import('./sheets/ChatActionSheet').then(m => ({ default: m.ChatActionSheet })))
+const BlockListSheet = lazy(() => import('./sheets/BlockListSheet').then(m => ({ default: m.BlockListSheet })))
+const LiquidationDetailSheet = lazy(() => import('./sheets/LiquidationDetailSheet').then(m => ({ default: m.LiquidationDetailSheet })))
+const PortfolioTab = lazy(() => import('./views/PortfolioTab').then(m => ({ default: m.PortfolioTab })))
+const RankingTab = lazy(() => import('./views/RankingTab').then(m => ({ default: m.RankingTab })))
+const MoreTab = lazy(() => import('./views/MoreTab'))
 const GuideTour = lazy(() => import('./views/GuideTour'))
 
 type MainTab = 'home' | 'market' | 'portfolio' | 'ranking' | 'more'
@@ -346,7 +347,9 @@ export function App() {
   const [claimingMissionId, setClaimingMissionId] = useState<MissionId | null>(null)
   const claimingMissionRef = useRef<MissionId | null>(null)
   const missionRequest = useRef({ pending: false, queued: false })
-  const [tab, setTab] = useState<MainTab>('home')
+  const [tab, selectTab] = useState<MainTab>('home')
+  // Keep the current screen visible until the requested tab is ready.
+  const setTab = (next: MainTab) => startTransition(() => selectTab(next))
   const [marketSubTab, setMarketSubTab] = useState<MarketSubTab>('active')
   const [roomTab, setRoomTab] = useState<RoomTab>('chart')
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all')
@@ -1291,19 +1294,18 @@ export function App() {
       const m = marketRef.current
 
       const curCoinId = selectedCoinRef.current
-      const heldBefore = new Set<string>(
-        Object.keys(m.player.positions).filter(id => !!m.player.positions[id])
-      )
-      const viewingDelistedNext =
-        curCoinId && m.rooms[curCoinId]?.status === 'delisted'
-          ? m.rooms[curCoinId].nextCoinId
-          : null
-
       let events: SimEvent[] = []
       if (wsConnectedRef.current) {
         // Server owns prices/candles/delistings while WS is connected; advance local clock smoothly for timers.
         m.nowSec += dt
       } else {
+        const heldBefore = new Set<string>(
+          Object.keys(m.player.positions).filter(id => !!m.player.positions[id])
+        )
+        const viewingDelistedNext =
+          curCoinId && m.rooms[curCoinId]?.status === 'delisted'
+            ? m.rooms[curCoinId].nextCoinId
+            : null
         // Step local simulation at full 60fps so ChartCanvas candlestick movement glides smoothly.
         events = stepMarket(m, dt)
 
@@ -2186,6 +2188,13 @@ export function App() {
   const selectedCoin = selectedCoinId ? COIN_BY_ID[selectedCoinId] : null
   const selectedRoom = selectedCoinId ? m.rooms[selectedCoinId] : null
   const selectedPos = selectedCoinId ? m.player.positions[selectedCoinId] : undefined
+  const chartChats = selectedCoinId && roomTab === 'chart' ? roomChatsByCoin[selectedCoinId] : undefined
+  const latestChat = useMemo(() => {
+    if (!chartChats) return
+    for (let i = chartChats.length - 1; i >= 0; i--) {
+      if (!blockedIds.has(chartChats[i].senderId)) return chartChats[i]
+    }
+  }, [chartChats, blockedIds])
   const isSelectedDelisted = !!selectedRoom && selectedRoom.status === 'delisted'
   const displayedPrice = selectedRoom && wsMode === 'live'
     ? playback.sample(selectedRoom, performance.now())?.price : undefined
@@ -2501,6 +2510,7 @@ export function App() {
       )}
 
       {/* Active / Delisted Coin Room (4-tab matte game structure) */}
+      <Suspense fallback={null}>
       {selectedCoin && selectedRoom ? (
         <div className="room-view">
           {/* Large Price Hero Header */}
@@ -2643,10 +2653,6 @@ export function App() {
           {/* Tab Panel Body */}
           <div className="room-body">
             {roomTab === 'chart' && (() => {
-              const roomChats = (roomChatsByCoin[selectedCoin.id] ?? []).filter(
-                c => !blockedIds.has(c.senderId)
-              )
-              const latestChat = roomChats[roomChats.length - 1]
               return (
                 <ChartTab
                   selectedRoom={selectedRoom}
@@ -2875,6 +2881,7 @@ export function App() {
         </div>
       )}
 
+      </Suspense>
       {panel === 'duel' && <DuelSheet league={league} close={() => setPanel(null)} ranks={() => openRank(2)}/>}
       {guide && <Suspense fallback={<div role="status" className="order-sheet-backdrop" onClick={closeGuide}>가이드 준비 중…</div>}>
         <GuideTour direct={guide === 'start'} navigate={visitGuidePage} close={closeGuide}
@@ -2976,6 +2983,7 @@ export function App() {
       {/* Fixed bottom disclaimer (padding/height preserved) */}
       <footer className="disclaimer-bar">{isAit ? '실제 금융 거래와 무관한 가상 시뮬레이션입니다.' : COPY.disclaimer}</footer>
 
+      <Suspense fallback={null}>
       {/* Entry Bottom Sheet (미보유 '진입하기' 클릭) */}
       {entrySheetOpen && selectedCoin && selectedRoom && !isSelectedDelisted && !selectedPos && (
         <EntrySheet
@@ -3104,6 +3112,7 @@ export function App() {
         />
       )}
 
+      </Suspense>
       {/* Server-Authoritative Free Bean Recharge Modal */}
       {isServerBankrupt && rescueOpen && (() => {
         const freeRemaining = emergencyRescue?.freeRemaining ?? 3
