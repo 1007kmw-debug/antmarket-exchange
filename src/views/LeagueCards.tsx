@@ -8,6 +8,7 @@ import { tierLabels, tiers, rate, timeLeft, useLeagueRead, type LeagueUI, type P
 import { BottomSheet, ModalHeader } from '../sheets/BottomSheet'
 import { formatSignedBean } from '../uiFormat'
 import { Segments } from './Lobby'
+import { PredictionClashArena } from './PredictionClashArena'
 
 type Props = { league: LeagueUI }
 type Links = Props & { rank: (scope: number) => void; openDuel: () => void }
@@ -269,6 +270,7 @@ export function AccountLinks({ league, rank, openDuel, account, hidden }: Links 
 
 export function LeagueHome({ league, rank, openDuel, market }: Links & { market: MarketState }) {
   const [folded, fold] = useState(false)
+  const [impact, setImpact] = useState<{ nonce: number; side: 'up' | 'down' | null }>({ nonce: 0, side: null })
   const result = useLeagueRead<Prediction>(league.live ? '/prediction/today' : null, league.revision, 4000)
   const prediction = result?.data
   const { now, duel } = league
@@ -310,14 +312,16 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
           {(['long', 'short'] as const).map((side, i) =>
             <button key={side} aria-pressed={prediction.choice === side}
               disabled={!!prediction.choice || league.busy || now >= prediction.endsAt}
-              onClick={() => league.post('/prediction/vote', { side, day: prediction.day }, '오늘의 선택을 기록했어요.')}>
+              onClick={() => {
+                setImpact(prev => ({ nonce: prev.nonce + 1, side: side === 'long' ? 'up' : 'down' }))
+                void league.post('/prediction/vote', { side, day: prediction.day }, '오늘의 선택을 기록했어요.')
+              }}>
               {prediction.choice === side ? '✓ ' : ''}{i ? '하락 (숏)' : '상승 (롱)'}
             </button>)}
         </div>
-        <div className="vote-meter"><i style={{ width: prediction.longPct + '%' }}/></div>
-        <div className="pair vote-info">
-          <b>{prediction.longPct}%</b><span className="stat-label">참여 <b>{prediction.participants}명</b></span><b>{prediction.shortPct}%</b>
-        </div>
+        <PredictionClashArena longPct={prediction.longPct} participants={prediction.participants}
+          userVote={prediction.choice === 'long' ? 'up' : prediction.choice === 'short' ? 'down' : null}
+          impactNonce={impact.nonce} impactSide={impact.side}/>
         {prediction.previous && <p>{prediction.previous.day} · {prediction.previous.direction === 'flat' ? '보합' :
           prediction.previous.direction === 'long' ? '상승' : '하락'} · {prediction.previous.bonus
             ? <><b className="reward">+{formatBean(prediction.previous.bonus)}</b> 지급</> : '다음 적중에 도전하세요'}</p>}

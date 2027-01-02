@@ -34,7 +34,8 @@
 .app-shell:has(.tour-layer) .lobby-home .quote-vote { margin: 6px 0; }
 .app-shell:has(.tour-layer) .lobby-home .prediction > p { font-size: 11px; line-height: 1.35; }
 .app-shell:has(.tour-layer) .lobby-home .vote-actions { margin-top: 6px; }
-.app-shell:has(.tour-layer) .lobby-home .vote-meter { margin-top: 8px; }
+.app-shell:has(.tour-layer) .lobby-home .clash-arena { margin-top: 8px; }
+.app-shell:has(.tour-layer) .lobby-home .clash-arena canvas { display: none; }
 .app-shell:has(.tour-layer) .lobby-ranking { padding-top: 42px; scroll-padding-bottom: 100px; }
 .app-shell:has(.tour-layer) .lobby-ranking .league-summary { padding: 14px; }
 .app-shell:has(.tour-layer) .lobby-ranking .my-standing { visibility: hidden; }
