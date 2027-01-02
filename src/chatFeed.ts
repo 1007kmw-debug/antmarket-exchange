@@ -1,4 +1,5 @@
 import { CHAT_BADGES, type BadgeId } from './chatBadges.ts'
+import { COIN_BY_ID } from './coins.ts'
 import { formatSignedPercent } from './currency.ts'
 import { calcPositionValue, type Position, type TradeLogItem } from './engine.ts'
 import { formatChatTimeHHMM } from './marketSync.ts'
@@ -184,6 +185,8 @@ export function getAttachablePositionSummary(params: {
     nowMs
   } = params
 
+  const coinName = COIN_BY_ID[coinId]?.name ?? coinId
+
   if (openPos && basePrice > 0 && livePrice > 0) {
     const val = calcPositionValue(openPos, livePrice / basePrice)
     const pnl = val - openPos.stake
@@ -191,6 +194,7 @@ export function getAttachablePositionSummary(params: {
     return {
       status: 'open',
       coinId,
+      coinName,
       season,
       side: openPos.side,
       leverage: openPos.leverage,
@@ -215,6 +219,7 @@ export function getAttachablePositionSummary(params: {
     return {
       status: 'closed',
       coinId,
+      coinName,
       season,
       side: receipt.side,
       leverage: receipt.leverage,
@@ -229,6 +234,7 @@ export function getAttachablePositionSummary(params: {
   return {
     status: 'closed',
     coinId,
+    coinName,
     season,
     side: log.side,
     leverage: log.leverage,
@@ -236,6 +242,12 @@ export function getAttachablePositionSummary(params: {
     returnPct: (log.pnl / log.stake) * 100,
     asOf: nowMs
   }
+}
+
+export function formatPositionCardCoinName(
+  card: Pick<PositionCard, 'coinId' | 'coinName'>
+): string {
+  return (card.coinName ?? COIN_BY_ID[card.coinId]?.name ?? card.coinId).replace(/\s+\d+\.\d+$/, '')
 }
 
 export function formatAttachChipSummary(candidate: AttachPositionCandidate): string {

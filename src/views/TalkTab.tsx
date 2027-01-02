@@ -19,7 +19,6 @@ import {
 } from '../chatFeed'
 import { type CoinDef } from '../coins'
 import { type Position, type RoomState, type TradeSide } from '../engine'
-import { AvatarBadge } from '../Icons'
 import { formatChatTimeHHMM } from '../marketSync'
 import { ChatBadgeAvatar, ChatPositionCard, ChatTitlePill } from './ChatBadgeParts'
 
@@ -304,7 +303,7 @@ export function TalkTab({
         return (
           <article key={entry.id} className={`feed-post${isBot ? ' is-bot' : ''}`}>
             <div className="feed-post-head">
-              <AvatarBadge name={item.sender || '야수'} side={item.senderSide} isSelf={!!item.isSelf} />
+              <ChatBadgeAvatar badgeId={null} />
               <div className="feed-post-ident">
                 <div className="feed-post-userline">
                   <span className={isBot ? 'feed-post-nick is-bot' : 'feed-post-nick'}>
@@ -465,13 +464,24 @@ export function TalkTab({
             {attachPosition && attachCandidate ? ` (${formatAttachChipSummary(attachCandidate)})` : ''}
           </span>
         </button>
-        <button
-          type="button"
-          className="chat-equipped-btn"
-          onClick={onOpenBadgeSheet}
-        >
-          장착: <b>{equippedDef?.label ?? '없음'}</b>
-        </button>
+        {equippedBadge && equippedDef ? (
+          <button
+            type="button"
+            className="chat-equipped-pill-btn"
+            aria-label={`${equippedDef.label} 장착 중, 뱃지 도감 열기`}
+            onClick={onOpenBadgeSheet}
+          >
+            <ChatTitlePill badgeId={equippedBadge} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="chat-equipped-empty-pill"
+            onClick={onOpenBadgeSheet}
+          >
+            프로필 꾸미기
+          </button>
+        )}
       </div>
       <form
         className="chat-composer"

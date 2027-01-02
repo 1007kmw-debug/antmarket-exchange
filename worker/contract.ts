@@ -255,6 +255,7 @@ export type PublicUpcomingCoinDto = {
 export type PositionCard = {
   status: 'open' | 'closed'
   coinId: string
+  coinName?: string
   season: number
   side: PublicSide
   leverage: number

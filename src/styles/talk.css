@@ -897,20 +897,37 @@
   cursor: not-allowed;
 }
 
-.chat-equipped-btn {
+.chat-equipped-pill-btn {
+  display: inline-flex;
+  align-items: center;
   border: none;
   background: transparent;
-  padding: 3px 2px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--muted);
+  padding: 0;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.chat-equipped-pill-btn:active {
+  transform: scale(0.97);
+}
+
+.chat-equipped-empty-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--brand-gold-border);
+  background: var(--brand-gold-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.25;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
-.chat-equipped-btn b {
-  color: var(--text-2);
-  font-weight: 800;
+.chat-equipped-empty-pill:active {
+  transform: scale(0.97);
 }
 
 .chat-composer {

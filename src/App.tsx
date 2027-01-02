@@ -2861,6 +2861,7 @@ export function App() {
           </div>
 
           {/* Bottom Fixed CTA Bar */}
+          {roomTab !== 'talk' && (
           <div className="room-cta-bar">
             {isSelectedDelisted ? (
               (() => {
@@ -2932,6 +2933,7 @@ export function App() {
               </button>
             )}
           </div>
+          )}
         </div>
       ) : (
         /* Lobby & Main Tabs */

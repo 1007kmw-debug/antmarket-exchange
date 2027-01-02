@@ -117,7 +117,7 @@ test('server signs current holdings or last exit only for the correct user, coin
   assert.deepEqual(other.drain()[0].payload, message)
   assert.equal(message.badgeId, 'asset_10m')
   assert.equal(message.holdingSide, 'short')
-  assert.deepEqual(message.positionCard, { status: 'open', side: 'short', coinId: 'mon', season: message.season,
+  assert.deepEqual(message.positionCard, { status: 'open', side: 'short', coinId: 'mon', coinName: '삼선전자', season: message.season,
     leverage: 3, pnl: 15000, returnPct: 15, asOf: fx.getNow() })
   fx.advanceTime(2300)
   await ws.sendClient('chat.send', { ...data, coinId: 'mint' })
@@ -128,6 +128,7 @@ test('server signs current holdings or last exit only for the correct user, coin
   const closed = ws.drain()[0].payload
   assert.equal(closed.holdingSide, null)
   assert.equal(closed.positionCard.status, 'closed')
+  assert.equal(closed.positionCard.coinName, '삼선전자')
   assert.equal(closed.positionCard.pnl, 15000)
   other.drain()
   await other.sendClient('chat.send', data)

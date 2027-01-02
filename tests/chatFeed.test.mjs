@@ -7,6 +7,7 @@ import {
   applyChatLikeUpdate,
   formatAttachChipSummary,
   formatFeedPostTime,
+  formatPositionCardCoinName,
   formatSignedPct2,
   getAttachablePositionSummary,
   resolveChatHoldingSide,
@@ -151,6 +152,7 @@ test('getAttachablePositionSummary matches open position, closed receipt rules, 
   assert.deepEqual(closed, {
     status: 'closed',
     coinId: 'mon',
+    coinName: '삼선전자',
     season: 2,
     side: 'short',
     leverage: 5,
@@ -158,6 +160,9 @@ test('getAttachablePositionSummary matches open position, closed receipt rules, 
     returnPct: 20,
     asOf: 5555
   })
+  assert.equal(formatPositionCardCoinName(closed), '삼선전자')
+  assert.equal(formatPositionCardCoinName({ coinId: 'mon' }), '삼선전자')
+  assert.equal(formatPositionCardCoinName({ coinId: 'mon', coinName: '삼선전자 3.0' }), '삼선전자')
 
   const offline = getAttachablePositionSummary({
     coinId: 'mon',

@@ -1,6 +1,5 @@
 import type { BadgeId, PositionCard } from '../api'
-import { getBadgeVisual, getChatBadgeDef, formatSignedPct2 } from '../chatFeed'
-import { COIN_BY_ID } from '../coins'
+import { formatPositionCardCoinName, getBadgeVisual, getChatBadgeDef, formatSignedPct2 } from '../chatFeed'
 import { formatChatTimeHHMM } from '../marketSync'
 import { formatSignedBean } from '../uiFormat'
 
@@ -74,7 +73,7 @@ export function ChatPositionCard({ card }: { card: PositionCard }) {
   const sideLabel = card.side === 'long' ? '롱' : '숏'
   const roundedPnl = Math.round(card.pnl)
   const pnlTone = roundedPnl > 0 ? 'up' : roundedPnl < 0 ? 'down' : 'flat'
-  const coinName = COIN_BY_ID[card.coinId]?.name ?? card.coinId
+  const coinName = formatPositionCardCoinName(card)
   const timeStr = formatChatTimeHHMM(card.asOf)
 
   return (
@@ -91,7 +90,7 @@ export function ChatPositionCard({ card }: { card: PositionCard }) {
           {formatSignedBean(card.pnl)} ({formatSignedPct2(card.returnPct)})
         </strong>
         <span className="feed-pos-meta tabular">
-          {coinName} {card.season}.0 · {card.status === 'open' ? '인증' : '청산'} {timeStr}
+          {coinName} · {card.status === 'open' ? '인증' : '청산'} {timeStr}
         </span>
       </div>
     </div>

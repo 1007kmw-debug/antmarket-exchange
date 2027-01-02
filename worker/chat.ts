@@ -154,9 +154,10 @@ export class Chat {
     const { equippedBadge } = await this.profile(user)
     const meta = { ...emptyMeta, badgeId: equippedBadge, holdingSide: pos?.side ?? null }
     if (!attach) return meta
+    const coinName = COIN_BY_ID[coinId]?.name ?? coinId
     if (pos) {
       const { pnl, pnlPct } = calcServerPositionPnl(pos, this.mark(coinId))
-      meta.positionCard = { status: 'open', coinId, season, side: pos.side, leverage: pos.leverage,
+      meta.positionCard = { status: 'open', coinId, coinName, season, side: pos.side, leverage: pos.leverage,
         pnl, returnPct: pnlPct, asOf: now }
     } else {
       const row = await this.db.prepare(`SELECT meta_json FROM ledger_entries
@@ -166,7 +167,7 @@ export class Chat {
       const receipt: TradeReceiptDto | undefined = row && JSON.parse(row.meta_json).receipt
       if (!receipt?.side || !receipt.leverage || receipt.marginBeans <= 0 ||
         receipt.coinId !== coinId || receipt.season !== season) throw new OrderError('인증할 포지션이 없어요.')
-      meta.positionCard = { status: 'closed', coinId, season, side: receipt.side, leverage: receipt.leverage,
+      meta.positionCard = { status: 'closed', coinId, coinName, season, side: receipt.side, leverage: receipt.leverage,
         pnl: receipt.realizedPnl, returnPct: receipt.realizedPnl / receipt.marginBeans * 100, asOf: receipt.createdAt }
     }
     return meta
