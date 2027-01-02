@@ -36,6 +36,11 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 14px 32px rgba(24, 32, 44, 0.18);
 }
 
+.app-shell[data-ait='true'] .settings-popover {
+  top: calc(max(6px, env(safe-area-inset-top, 0px)) + 52px);
+  right: 12px;
+}
+
 .settings-head {
   display: flex;
   align-items: center;
@@ -345,6 +350,10 @@
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
+}
+
+.app-shell[data-ait='true'] .liq-float-wrap {
+  top: calc(max(6px, env(safe-area-inset-top, 0px)) + 54px);
 }
 
 @keyframes liqPopupIn {

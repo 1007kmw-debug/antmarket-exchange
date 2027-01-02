@@ -2336,6 +2336,7 @@ export function App() {
       liquidationNoticeRef.current = null
       setLiquidationNotice(null)
     } else if (selectedCoinId) {
+      closeAllSheets()
       clearSurvivalBanner()
       lastHeroPriceRef.current = null
       setSelectedCoinId(null)
@@ -2391,11 +2392,16 @@ export function App() {
   const shellStyle = computeNavGlassVars(navGlassTransparency) as React.CSSProperties
 
   return (
-    <div className="app-shell" data-copy-mode={DEFAULT_COPY_MODE} style={shellStyle}>
+    <div
+      className="app-shell"
+      data-copy-mode={DEFAULT_COPY_MODE}
+      data-ait={isAit ? 'true' : undefined}
+      style={shellStyle}
+    >
       {/* Unified Slim Top Header */}
       <header className="top-header">
         <div className="brand-group">
-          {!isAit && selectedCoin && (
+          {selectedCoin && (
             <button
               type="button"
               className="icon-btn back-btn"
@@ -2407,7 +2413,7 @@ export function App() {
                 setSelectedCoinId(null)
               }}
             >
-              <BackChevronIcon size={17} />
+              <BackChevronIcon size={isAit ? 20 : 17} />
             </button>
           )}
           {!isAit && <div className="brand">

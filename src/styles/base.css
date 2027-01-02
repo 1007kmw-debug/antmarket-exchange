@@ -282,6 +282,42 @@ button {
   width: 26px;
 }
 
+/* Apps-in-Toss (Toss WebView): reserve top-right capsule safe area & 42px back touch target */
+.app-shell[data-ait='true'] .top-header {
+  padding: max(6px, env(safe-area-inset-top, 0px)) 116px 6px 8px;
+}
+
+.app-shell[data-ait='true'] .brand-group {
+  min-height: 42px;
+  gap: 6px;
+}
+
+.app-shell[data-ait='true'] .back-btn {
+  min-width: 42px;
+  min-height: 42px;
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.app-shell[data-ait='true'] .back-btn:active {
+  background: var(--pill);
+}
+
+.app-shell[data-ait='true'] .settings-trigger {
+  min-width: 36px;
+  min-height: 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
+.app-shell[data-ait='true'] .app-toast {
+  top: calc(max(6px, env(safe-area-inset-top, 0px)) + 54px);
+}
+
 /* Global Ticker (Lobby) */
 .news-ticker {
   display: flex;

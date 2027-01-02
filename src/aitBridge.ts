@@ -51,9 +51,10 @@ export function subscribeBack(handle: () => boolean) {
     unsubscribe = graniteEvent.addEventListener('backEvent', {
       onEvent: () => {
         if (!handle()) void closeView()
-      }
+      },
+      onError: () => {}
     })
-  })
+  }).catch(() => {})
   return () => {
     disposed = true
     unsubscribe?.()
