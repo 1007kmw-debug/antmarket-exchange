@@ -1014,7 +1014,7 @@ export class MarketHub {
       stepMarket(this.market, HUB_STEP_DT_SEC, this.random, room => {
         const ratio = !room.activeWave && room.phaseElapsed >= room.nextWaveSec
           ? this.trading.pools(room, pending).shortRatio : undefined
-        return this.dynamics.step(room, this.market.nowSec, ratio, peakEvent.active)
+        return this.dynamics.step(room, this.market.nowSec, ratio, peakEvent.active, this.market.activeEvent)
       })
       this.trading.evaluate(pending)
       this.chat.revalue()

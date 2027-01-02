@@ -1,12 +1,13 @@
 import { COIN_BY_ID } from '../src/coins.ts'
+import { applyBreakingEventBalance } from './breakingEvents.ts'
 import { applyPeakEvent, type ActivePeak } from './peakEvents.ts'
-import type { Candle, FeedItem, MarketStepInput, RoomState } from '../src/engine.ts'
+import type { ActiveGlobalEvent, Candle, FeedItem, MarketStepInput, RoomState } from '../src/engine.ts'
 import type { PublicAlert, PublicSide, TradeReceiptDto } from './contract.ts'
 
 export const defaults = {
   combinedCrowding: true, whaleImpact: true, supportResistance: true,
   volumeBreakout: true, meanReversion: true, alerts: true, calibratedBands: true,
-  regime: true, breakoutRetest: true, volMult: true, peakEvents: true
+  regime: true, breakoutRetest: true, volMult: true, peakEvents: true, breakingBalance: true
 }
 export type Flow = { user: string; receipt: TradeReceiptDto; quantity: number; feedId: string }
 export type AlertItem = FeedItem & { alert: PublicAlert }
@@ -333,7 +334,8 @@ export class MarketDynamics {
     return false
   }
 
-  step(room: RoomState, time: number, shortRatio?: number, peak?: ActivePeak | null): MarketStepInput {
+  step(room: RoomState, time: number, shortRatio?: number, peak?: ActivePeak | null,
+    activeEvent?: ActiveGlobalEvent | null): MarketStepInput {
     const s = this.room(room)
     const input: MarketStepInput = {}
     if (room.status === 'delisted') this.patterns.delete(s)
@@ -384,6 +386,9 @@ export class MarketDynamics {
     }
     if (this.flags.peakEvents && peak && room.status === 'active' && room.phase === 'flying') {
       applyPeakEvent(input, coin, peak)
+    }
+    if (this.flags.breakingBalance && activeEvent && room.status === 'active' && room.phase === 'flying') {
+      applyBreakingEventBalance(input, coin, activeEvent, time)
     }
     return input
   }

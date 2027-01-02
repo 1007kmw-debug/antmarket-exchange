@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   computeNavGlassVars,
+  computeVisualVolumeBars,
   formatKstClock,
   formatPredictionChange,
   resolveCandleWallTimeMs
@@ -63,4 +64,32 @@ test('computeNavGlassVars maps 0% solid, 45% glass, and 100% fully clear', () =>
   assert.equal(clear['--glass-blur'], '0px')
   assert.equal(clear['--glass-sat'], '100%')
   assert.equal(clear['--glass-shadow'], '0')
+})
+
+test('computeVisualVolumeBars fills zero-volume bars deterministically from OHLC and emphasizes real user volume', () => {
+  const zeroCandles = [
+    { time: 0, open: 1000, high: 1001, low: 999, close: 1000, volume: 0 }, // flat doji
+    { time: 2, open: 1000, high: 1030, low: 995, close: 1025, volume: 0 }, // large bull swing
+    { time: 4, open: 1025, high: 1027, low: 990, close: 1000, volume: 0 }  // large bear swing
+  ]
+  const bars1 = computeVisualVolumeBars(zeroCandles)
+  const bars2 = computeVisualVolumeBars(zeroCandles)
+  assert.deepEqual(bars1, bars2)
+  assert.ok(zeroCandles.every(c => c.volume === 0))
+  assert.ok(bars1.every(b => b.ratio >= 0.1 && b.ratio <= 1 && !b.hasUserVolume))
+  assert.equal(bars1[0].bull, true)
+  assert.equal(bars1[1].bull, true)
+  assert.equal(bars1[2].bull, false)
+  assert.ok(bars1[1].ratio > bars1[0].ratio)
+  assert.ok(bars1[2].ratio > bars1[0].ratio)
+
+  // Real user volume clearly spikes above zero-volume neighbors while keeping baseline visible.
+  const mixedCandles = zeroCandles.map((c, i) => (i === 1 ? { ...c, volume: 500 } : c))
+  const mixed = computeVisualVolumeBars(mixedCandles)
+  assert.equal(mixed[1].hasUserVolume, true)
+  assert.equal(mixed[0].hasUserVolume, false)
+  assert.equal(mixed[1].ratio, 1)
+  assert.ok(mixed[0].ratio >= 0.1)
+  assert.ok(mixed[1].ratio > mixed[2].ratio)
+  assert.deepEqual(computeVisualVolumeBars([]), [])
 })

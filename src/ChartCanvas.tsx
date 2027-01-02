@@ -8,6 +8,7 @@ import {
   MAX_VISIBLE_CANDLES,
   MIN_VISIBLE_CANDLES,
   computeCandleViewport,
+  computeVisualVolumeBars,
   formatKstClock,
   resolveCandleWallTimeMs,
   getRoomLivePrice
@@ -45,8 +46,10 @@ const DARK_PALETTE = {
   ohlcLabel: '#8c98ad',
   ohlcUp: '#ff6b77',
   ohlcDown: '#60a5fa',
-  volUp: 'rgba(240, 68, 82, 0.24)',
-  volDown: 'rgba(49, 130, 246, 0.24)',
+  volUp: 'rgba(240, 68, 82, 0.20)',
+  volDown: 'rgba(49, 130, 246, 0.20)',
+  volUpSpike: 'rgba(240, 68, 82, 0.36)',
+  volDownSpike: 'rgba(49, 130, 246, 0.36)',
   pnlUpFill: 'rgba(240, 68, 82, 0.09)',
   pnlDownFill: 'rgba(49, 130, 246, 0.09)',
   avgLine: '#f5b83d',
@@ -91,8 +94,10 @@ const LIGHT_PALETTE = {
   ohlcLabel: '#667285',
   ohlcUp: '#e11d48',
   ohlcDown: '#2563eb',
-  volUp: 'rgba(240, 68, 82, 0.25)',
-  volDown: 'rgba(49, 130, 246, 0.25)',
+  volUp: 'rgba(240, 68, 82, 0.18)',
+  volDown: 'rgba(49, 130, 246, 0.18)',
+  volUpSpike: 'rgba(240, 68, 82, 0.34)',
+  volDownSpike: 'rgba(49, 130, 246, 0.34)',
   pnlUpFill: 'rgba(240, 68, 82, 0.08)',
   pnlDownFill: 'rgba(49, 130, 246, 0.08)',
   avgLine: '#c78200',
@@ -399,7 +404,7 @@ export function ChartCanvas({
       const padT = 24
       const padB = 22
       const plotH = Math.max(40, height - padT - padB)
-      const volH = 20
+      const volH = Math.max(24, Math.min(56, Math.round(plotH * 0.165)))
 
       const display = playback?.sample(r, performance.now())
       const currentPrice = display?.price ?? getRoomLivePrice(r, c.basePrice)
@@ -637,18 +642,16 @@ export function ChartCanvas({
         ctx.fillRect(padL, topY, plotW, h)
       }
 
-      // Bottom translucent volume bars scaled to visible candles
-      const maxVol = visible.reduce((acc, cd) => (cd.volume > acc ? cd.volume : acc), 0)
-      if (maxVol > 0) {
-        visible.forEach((cd, idx) => {
-          if (cd.volume <= 0) return
-          const cx = padL + (idx + 0.5) * slotW
-          const barH = Math.max(2, (cd.volume / maxVol) * volH)
-          const bull = cd.close >= cd.open
-          ctx.fillStyle = bull ? pal.volUp : pal.volDown
-          ctx.fillRect(Math.round(cx - bodyW / 2), padT + plotH - barH, bodyW, barH)
-        })
-      }
+      // Bottom translucent volume bars (deterministic OHLC baseline + real user turnover emphasis)
+      const volBars = computeVisualVolumeBars(visible)
+      volBars.forEach((bar, idx) => {
+        const cx = padL + (idx + 0.5) * slotW
+        const barH = Math.max(2, Math.round(bar.ratio * volH))
+        ctx.fillStyle = bar.bull
+          ? (bar.hasUserVolume ? pal.volUpSpike : pal.volUp)
+          : (bar.hasUserVolume ? pal.volDownSpike : pal.volDown)
+        ctx.fillRect(Math.round(cx - bodyW / 2), padT + plotH - barH, bodyW, barH)
+      })
 
       // OHLC Candlesticks (capped bodyW prevents oversized bars early in 1m/5m)
       visible.forEach((cd, idx) => {

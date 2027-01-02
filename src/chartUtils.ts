@@ -1,4 +1,4 @@
-import type { RoomState } from './engine.ts'
+import type { Candle, RoomState } from './engine.ts'
 
 export { aggregateCandles, TIMEFRAMES, type TimeframeSec } from './chartTimeframe.ts'
 
@@ -93,6 +93,67 @@ export function formatKstClock(wallTimeMs: number, timeframeSec: number): string
   if (timeframeSec >= 60) return `${hh}:${mm}`
   const ss = String(d.getUTCSeconds()).padStart(2, '0')
   return `${hh}:${mm}:${ss}`
+}
+
+export type VisualVolumeBar = {
+  ratio: number
+  bull: boolean
+  hasUserVolume: boolean
+}
+
+export function computeVisualVolumeBars(visible: readonly Candle[]): VisualVolumeBar[] {
+  if (visible.length === 0) return []
+  const activities: number[] = []
+  const jitters: number[] = []
+  const rawVols: number[] = []
+  let sumAct = 0
+  let maxReal = 0
+  let hasZeroVol = false
+
+  for (const cd of visible) {
+    const mid = Math.max(1e-6, (cd.high + cd.low) * 0.5 || cd.close || cd.open || 1)
+    const bodyRel = Math.abs(cd.close - cd.open) / mid
+    const rangeRel = Math.max(0, cd.high - cd.low) / mid
+    const act = bodyRel * 0.65 + rangeRel * 0.35
+    activities.push(act)
+    sumAct += act
+
+    const h = Math.imul(Math.floor(cd.time * 10) ^ 0x9e3779b9, 0x45d9f3b)
+    const jitter = 0.78 + (((h ^ (h >>> 16)) >>> 0) % 45) / 100
+    jitters.push(jitter)
+
+    const vol = Math.max(0, Number.isFinite(cd.volume) ? cd.volume : 0)
+    rawVols.push(vol)
+    if (vol === 0) hasZeroVol = true
+    if (vol > maxReal) maxReal = vol
+  }
+
+  const avgAct = Math.max(1e-4, sumAct / visible.length)
+  const posVols = rawVols.filter(v => v > 0).sort((a, b) => a - b)
+  const medianPos =
+    posVols.length === 0
+      ? 0
+      : posVols.length % 2 === 1
+        ? posVols[(posVols.length - 1) / 2]
+        : (posVols[posVols.length / 2 - 1] + posVols[posVols.length / 2]) / 2
+
+  const totals: number[] = []
+  let maxTotal = 1e-6
+  for (let i = 0; i < visible.length; i++) {
+    const baseScore = (0.18 + 0.52 * Math.min(2.4, activities[i] / avgAct)) * jitters[i]
+    const rawVol = rawVols[i]
+    const realBoost = maxReal > 0 && rawVol > 0 ? Math.sqrt(rawVol / maxReal) * 1.35 : 0
+    const total = baseScore + realBoost
+    totals.push(total)
+    if (total > maxTotal) maxTotal = total
+  }
+
+  return visible.map((cd, i) => ({
+    ratio: Math.max(0.1, Math.min(1, totals[i] / maxTotal)),
+    bull: cd.close >= cd.open,
+    hasUserVolume:
+      rawVols[i] > 0 && (hasZeroVol || (medianPos > 0 && rawVols[i] > medianPos * 1.35))
+  }))
 }
 
 export function computeNavGlassVars(transparencyPct: number): Record<string, string> {

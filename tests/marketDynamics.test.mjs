@@ -5,6 +5,7 @@ import { createMarket, stepMarket } from '../src/engine.ts'
 import { COIN_BY_ID } from '../src/coins.ts'
 import { applyMarketSnapshot, applyMarketTick, applyRoomSnapshot, marketPeakEvent } from '../src/marketSync.ts'
 import { getPeakEventState, applyPeakEvent } from '../worker/peakEvents.ts'
+import { classifyBreakingEvent, computeBreakingEventTargetDrift } from '../worker/breakingEvents.ts'
 import { MarketDynamics, defaults, levels, technicalDrift } from '../worker/marketDynamics.ts'
 import { createFixture } from './hubFixture.mjs'
 
@@ -130,7 +131,7 @@ test('unchanged 675f120 reference path and RNG sequence with omitted and disable
     const m = createMarket('test', random)
     const hash = createHash('sha256')
     for (let i = 0; i < 2400; i++) {
-      stepMarket(m, 0.1, random, off ? r => d.step(r, m.nowSec, 1) : undefined)
+      stepMarket(m, 0.1, random, off ? r => d.step(r, m.nowSec, 1, null, m.activeEvent) : undefined)
       hash.update(JSON.stringify(m.activeCoins.map(c => {
         const r = m.rooms[c.id]
         return [r.mult, r.candles.at(-1), r.roundNum]
@@ -507,4 +508,88 @@ test('automatic liquidation queues next tick once across failed second batch and
   assert.equal(queued().users.size,0)
   assert.equal(queued().volume,0)
   assert.ok(!fx.hub.market.rooms.latebus.feed.some(f => f.alert))
+})
+
+test('breaking news balance adds 25% reversal and 75% late pullback without consuming RNG', () => {
+  const modes = { reversal: 0, forward: 0 }
+  let sampleReversal = null
+  let sampleForward = null
+  for (let i = 0; i < 400; i++) {
+    const ev = {
+      id: i % 2 === 0 ? 'semi_export' : 'platform_earnings',
+      theme: i % 2 === 0 ? 'semi' : 'platform',
+      themeLabel: '테마',
+      title: '속보 테스트',
+      effectLabel: '테스트',
+      driftBias: i % 2 === 0 ? 0.004 : -0.0035,
+      volMult: 1.3,
+      startedAt: 180 * (i + 1),
+      endsAt: 180 * (i + 1) + 20
+    }
+    const profile = classifyBreakingEvent(ev)
+    modes[profile.mode] += 1
+    assert.ok(profile.pivotSec >= 3 && profile.pivotSec <= 5)
+    assert.ok(profile.peakWindowSec >= 10 && profile.peakWindowSec <= 14)
+    const pullbackLen = profile.durationSec - profile.pullbackStartSec
+    assert.ok(pullbackLen >= 4 && pullbackLen <= 6)
+    if (!sampleReversal && profile.mode === 'reversal') sampleReversal = { ev, profile }
+    if (!sampleForward && profile.mode === 'forward') sampleForward = { ev, profile }
+  }
+  assert.ok(modes.reversal >= 80 && modes.reversal <= 120, `unexpected reversal count: ${modes.reversal}`)
+  assert.ok(sampleReversal && sampleForward)
+
+  // 25% reversal: brief initial headline move followed by opposite reversal.
+  const revSign = Math.sign(sampleReversal.ev.driftBias)
+  const revEarly = computeBreakingEventTargetDrift(sampleReversal.ev, sampleReversal.ev.startedAt + 0.5)
+  const revLate = computeBreakingEventTargetDrift(sampleReversal.ev, sampleReversal.ev.startedAt + sampleReversal.profile.pivotSec + 2.5)
+  assert.equal(Math.sign(revEarly), revSign)
+  assert.equal(Math.sign(revLate), -revSign)
+  let revSum = 0
+  for (let t = 0; t < 200; t++) {
+    revSum += computeBreakingEventTargetDrift(sampleReversal.ev, sampleReversal.ev.startedAt + t * 0.1) * 0.1
+  }
+  assert.equal(Math.sign(revSum), -revSign)
+
+  // 75% forward: strong first 10~14s move, pullback during final 4~6s, overall net headline direction.
+  const fwdSign = Math.sign(sampleForward.ev.driftBias)
+  const fwdEarly = computeBreakingEventTargetDrift(sampleForward.ev, sampleForward.ev.startedAt + 2)
+  const fwdLate = computeBreakingEventTargetDrift(sampleForward.ev, sampleForward.ev.startedAt + sampleForward.profile.pullbackStartSec + 1.5)
+  assert.equal(Math.sign(fwdEarly), fwdSign)
+  assert.equal(Math.sign(fwdLate), -fwdSign)
+  let fwdSum = 0
+  for (let t = 0; t < 200; t++) {
+    fwdSum += computeBreakingEventTargetDrift(sampleForward.ev, sampleForward.ev.startedAt + t * 0.1) * 0.1
+  }
+  assert.equal(Math.sign(fwdSum), fwdSign)
+
+  // Flag gating, non-matching theme, and zero-drift event remain isolated.
+  const m = makeMarket()
+  const on = new MarketDynamics()
+  const off = new MarketDynamics({ breakingBalance: false })
+  const room = m.rooms.mon // theme: semi
+  const at = sampleReversal.ev.startedAt + sampleReversal.profile.pivotSec + 3
+  const baseInput = off.step(room, at, undefined, null, sampleReversal.ev)
+  assert.deepEqual(baseInput, off.step(room, at, undefined, null, null))
+  const neutralEv = { ...sampleReversal.ev, driftBias: 0 }
+  assert.deepEqual(on.step(room, at, undefined, null, neutralEv), on.step(room, at, undefined, null, null))
+  const otherThemeEv = { ...sampleReversal.ev, theme: 'crypto' }
+  assert.deepEqual(on.step(room, at, undefined, null, otherThemeEv), on.step(room, at, undefined, null, null))
+  const activeEv = { ...sampleReversal.ev, theme: 'semi' }
+  const balanced = on.step(room, at, undefined, null, activeEv)
+  const baseline = on.step(room, at, undefined, null, null)
+  assert.ok(balanced.extraDrift !== baseline.extraDrift)
+
+  // Enabled breakingBalance itself consumes 0 calls from simulator random.
+  const dyn = new MarketDynamics({ ...Object.fromEntries(Object.keys(defaults).map(k => [k, false])), breakingBalance: true })
+  let calls = 0
+  const spyRandom = () => { calls++; return 0.5 }
+  const mk = createMarket('test', spyRandom)
+  mk.activeEvent = activeEv
+  mk.nowSec = at
+  const callsBeforeStep = calls
+  for (const c of mk.activeCoins) {
+    const out = dyn.step(mk.rooms[c.id], mk.nowSec, undefined, null, mk.activeEvent)
+    void out
+  }
+  assert.equal(calls, callsBeforeStep)
 })
