@@ -883,7 +883,7 @@ test('daily missions track progress, KST rollover, win streak, and single-use cl
   assert.equal(countClaimableMissions(state), 1)
   const claimOk = claimMissionReward(state, 'sl_set')
   assert.equal(claimOk.ok, true)
-  assert.equal(claimOk.reward, 150_000)
+  assert.equal(claimOk.reward, 50_000)
   state = claimOk.state
   assert.equal(claimMissionReward(state, 'sl_set').ok, false)
 

@@ -341,7 +341,7 @@ export function formatPortfolioFeedback(
       }
     case 'rescue':
       return {
-        toast: `무료 콩 충전 완료 · +${formatBean(r?.amountDelta ?? 500_000)} 지급`,
+        toast: `무료 콩 충전 완료 · +${formatBean(r?.amountDelta ?? 200_000)} 지급`,
         audio: 'rescue',
         haptic: 'profit'
       }

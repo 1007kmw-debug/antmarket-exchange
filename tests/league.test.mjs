@@ -23,8 +23,8 @@ test('monthly return uses equity at join, keeps query parameters and freezes the
   await a.call('orders/open', { coinId: 'mon', side: 'long', leverage: 1, marginBeans: 100000 })
   fx.hub.market.rooms.mon.mult = 1.1
   const joined = await a.call('contest/join', { asset: 1 })
-  assert.equal(joined.joinReward, 3000000)
-  assert.equal(joined.stats.startAsset, 4010000)
+  assert.equal(joined.joinReward, 300000)
+  assert.equal(joined.stats.startAsset, 1310000)
   assert.equal(joined.stats.profit, 0)
   assert.equal(joined.stats.returnRate, 0)
   await a.call('contest/join', {}, 400)
@@ -33,13 +33,13 @@ test('monthly return uses equity at join, keeps query parameters and freezes the
   assert.equal(rank.participants, 1)
   assert.equal(rank.me, null)
   assert.equal(rank.rankings[0].value, 10000)
-  assert.equal(rank.rankings[0].returnRate, 10000 / 4010000 * 100)
+  assert.equal(rank.rankings[0].returnRate, 10000 / 1310000 * 100)
   assert.equal((await a.call('rankings?scope=all&period=all&metric=asset')).me.rank, 1)
   await a.call('rankings?scope=no', undefined, 400)
   fx.advanceTime(joined.endsAt - fx.getNow())
   assert.equal((await a.call('contest/current')).participants, 0)
   fx.restart()
-  assert.equal(await a.balance(), 900000 + 3000000 + joined.reward)
+  assert.equal(await a.balance(), 900000 + 300000 + joined.reward)
   assert.equal((await a.call('contest/current')).champion, true)
 })
 
@@ -67,7 +67,7 @@ test('prediction serializes votes, rolls at KST 09:00 and pays streak once acros
     assert.equal(today.streak, streak)
     assert.equal(today.choice, null)
     fx.restart()
-    assert.equal(await a.balance(), streak === 1 ? 1300000 : 1700000)
+    assert.equal(await a.balance(), streak === 1 ? 1100000 : 1250000)
     assert.equal(await b.balance(), 1000000)
   }
   assert.equal((await a.call('rankings?metric=prediction&period=all')).me.value, 2)
@@ -223,7 +223,7 @@ test('three independent KST rounds pay nine places once on a shared Monday month
       assert.equal(track.joined, false)
       assert.equal(track.previousRank, i < 3 ? i + 1 : null)
     }
-    assert.equal(await u.balance(), 1000400 + 4300000 - i + [26000000, 13000000, 6300000, 0][i])
+    assert.equal(await u.balance(), 1000400 + 500000 - i + [26000000, 13000000, 6300000, 0][i])
   }
   const ledger = fx.sql.prepare("SELECT id, amount_delta FROM ledger_entries WHERE id LIKE 'league:contest:%'").all()
   assert.equal(ledger.length, 9)
@@ -254,7 +254,7 @@ test('each track keeps its own entry equity and resets only on its KST boundary'
     fx.restart()
     const current = await a.call('contest/current')
     assert.deepEqual(current.tiers.map(x => x.joined), tiers.map((_, j) => j > i))
-    assert.equal(await a.balance(), 1000300 + 4300000 + [1000000, 6000000, 26000000][i])
+    assert.equal(await a.balance(), 1000300 + 500000 + [1000000, 6000000, 26000000][i])
   }
 })
 
@@ -398,29 +398,29 @@ test('contest join grants instant bonuses with 0.00% start and preserves other t
   const fx = createFixture(t)
   const a = await member(fx)
   const monthly = await a.call('contest/join', { tier: 'monthly' })
-  assert.equal(monthly.joinReward, 3000000)
-  assert.equal(monthly.stats.startAsset, 4000000)
+  assert.equal(monthly.joinReward, 300000)
+  assert.equal(monthly.stats.startAsset, 1300000)
   assert.equal(monthly.stats.profit, 0)
   assert.equal(monthly.stats.returnRate, 0)
-  assert.equal(await a.balance(), 4000000)
+  assert.equal(await a.balance(), 1300000)
 
-  fx.sql.prepare('UPDATE wallets SET cash=cash+400000 WHERE user_id=?').run(a.internalId)
+  fx.sql.prepare('UPDATE wallets SET cash=cash+130000 WHERE user_id=?').run(a.internalId)
 
   const weekly = await a.call('contest/join', { tier: 'weekly' })
-  assert.equal(weekly.joinReward, 1000000)
+  assert.equal(weekly.joinReward, 150000)
   assert.equal(weekly.stats.profit, 0)
   assert.equal(weekly.stats.returnRate, 0)
-  assert.equal(await a.balance(), 5400000)
+  assert.equal(await a.balance(), 1580000)
 
   const daily = await a.call('contest/join', { tier: 'daily' })
-  assert.equal(daily.joinReward, 300000)
+  assert.equal(daily.joinReward, 50000)
   assert.equal(daily.stats.profit, 0)
   assert.equal(daily.stats.returnRate, 0)
-  assert.equal(await a.balance(), 5700000)
+  assert.equal(await a.balance(), 1630000)
 
   const check = await a.call('contest/current')
   const byTier = Object.fromEntries(check.tiers.map(x => [x.tier, x]))
-  assert.equal(byTier.monthly.stats.profit, 400000)
+  assert.equal(byTier.monthly.stats.profit, 130000)
   assert.equal(byTier.monthly.stats.returnRate, 10)
   assert.equal(byTier.weekly.stats.profit, 0)
   assert.equal(byTier.weekly.stats.returnRate, 0)
@@ -429,20 +429,20 @@ test('contest join grants instant bonuses with 0.00% start and preserves other t
 
   fx.restart()
   await a.call('contest/join', { tier: 'daily' }, 400)
-  assert.equal(await a.balance(), 5700000)
+  assert.equal(await a.balance(), 1630000)
 
   fx.advanceTime(daily.endsAt - fx.getNow())
   await fx.hub.alarm()
   const nextDaily = await a.call('contest/join', { tier: 'daily' })
   assert.equal(nextDaily.stats.profit, 0)
   assert.equal(nextDaily.stats.returnRate, 0)
-  assert.equal(await a.balance(), 5700000 + 1000000 + 300000)
+  assert.equal(await a.balance(), 1630000 + 1000000 + 50000)
 })
 
-test('prediction rewards scale from 300,000 up to a 1,000,000 streak cap', async t => {
+test('prediction rewards scale from 100,000 up to a 300,000 streak cap', async t => {
   const fx = createFixture(t)
   const a = await member(fx)
-  const expected = [300000, 400000, 500000, 600000, 700000, 800000, 900000, 1000000, 1000000]
+  const expected = [100000, 150000, 200000, 250000, 300000, 300000]
   let total = 1000000
 
   for (const reward of expected) {
@@ -456,7 +456,7 @@ test('prediction rewards scale from 300,000 up to a 1,000,000 streak cap', async
     assert.equal(await a.balance(), total)
   }
 
-  assert.equal((await a.call('prediction/today')).reward, 1000000)
+  assert.equal((await a.call('prediction/today')).reward, 300000)
 })
 
 test('prediction stays open across KST midnight and settles at KST 09:00 (UTC 00:00)', async t => {
@@ -486,6 +486,6 @@ test('prediction stays open across KST midnight and settles at KST 09:00 (UTC 00
   assert.equal(next.choice, null)
   assert.equal(new Date(next.endsAt).getUTCHours(), 0)
   assert.equal(next.previous.day, '2027-01-02')
-  assert.equal(next.previous.bonus, 300000)
-  assert.equal(await a.balance(), 1300000)
+  assert.equal(next.previous.bonus, 100000)
+  assert.equal(await a.balance(), 1100000)
 })

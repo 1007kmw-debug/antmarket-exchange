@@ -22,7 +22,7 @@ async function trader(fx) {
   }
 }
 
-test('emergency rescue grants 3x 500k free/day, then 200k per 10-min cooldown, resetting at KST midnight', async t => {
+test('emergency rescue grants 3x 200k free/day, then 100k per 10-min cooldown, resetting at KST midnight', async t => {
   const startMs = Date.parse('2027-01-02T23:45:00+09:00')
   const fx = createFixture(t)
   fx.advanceTime(startMs - fx.getNow())
@@ -45,11 +45,11 @@ test('emergency rescue grants 3x 500k free/day, then 200k per 10-min cooldown, r
   assert.equal((await a.status()).eligible, true)
   assert.equal((await a.status()).freeRemaining, 3)
 
-  // 1st, 2nd, 3rd free rescues grant +500,000 each with no cooldown.
+  // 1st, 2nd, 3rd free rescues grant +200,000 each with no cooldown.
   for (let i = 1; i <= 3; i++) {
     const res = await a.rescue(200, `free-${i}`)
-    assert.equal(res.wallet.cashBeans, 500_000)
-    assert.equal(res.receipt.amountDelta, 500_000)
+    assert.equal(res.wallet.cashBeans, 200_000)
+    assert.equal(res.receipt.amountDelta, 200_000)
     assert.equal(res.rescue.freeRemaining, 3 - i)
     if (i === 1) {
       // Idempotency key returns cached response without double credit.
@@ -58,10 +58,10 @@ test('emergency rescue grants 3x 500k free/day, then 200k per 10-min cooldown, r
     }
     if (i < 3) {
       assert.equal(res.rescue.cooldownRemainingMs, 0)
-      assert.equal(res.rescue.nextRewardBeans, 500_000)
+      assert.equal(res.rescue.nextRewardBeans, 200_000)
     } else {
       assert.equal(res.rescue.cooldownRemainingMs, 600_000)
-      assert.equal(res.rescue.nextRewardBeans, 200_000)
+      assert.equal(res.rescue.nextRewardBeans, 100_000)
     }
     fx.sql.prepare('UPDATE wallets SET cash=0 WHERE user_id=?').run(a.internalId)
     fx.restart()
@@ -71,7 +71,7 @@ test('emergency rescue grants 3x 500k free/day, then 200k per 10-min cooldown, r
   const waiting = await a.status()
   assert.equal(waiting.freeRemaining, 0)
   assert.equal(waiting.cooldownRemainingMs, 600_000)
-  assert.equal(waiting.nextRewardBeans, 200_000)
+  assert.equal(waiting.nextRewardBeans, 100_000)
   const cooldownErr = await a.rescue(400)
   assert.doesNotMatch(cooldownErr.error, /수혈|파산|구제|원/)
 
@@ -79,11 +79,11 @@ test('emergency rescue grants 3x 500k free/day, then 200k per 10-min cooldown, r
   fx.advanceTime(599_000)
   await a.rescue(400)
 
-  // Advance final 1s (10m total): basic +200,000 granted, then another 10m cooldown starts.
+  // Advance final 1s (10m total): basic +100,000 granted, then another 10m cooldown starts.
   fx.advanceTime(1_000)
   const basic = await a.rescue(200, 'basic-1')
-  assert.equal(basic.wallet.cashBeans, 200_000)
-  assert.equal(basic.receipt.amountDelta, 200_000)
+  assert.equal(basic.wallet.cashBeans, 100_000)
+  assert.equal(basic.receipt.amountDelta, 100_000)
   assert.equal(basic.rescue.freeRemaining, 0)
   assert.equal(basic.rescue.cooldownRemainingMs, 600_000)
 
@@ -99,9 +99,9 @@ test('emergency rescue grants 3x 500k free/day, then 200k per 10-min cooldown, r
   assert.equal(nextDay.dayKey, '2027-01-03')
   assert.equal(nextDay.freeRemaining, 3)
   assert.equal(nextDay.cooldownRemainingMs, 0)
-  assert.equal(nextDay.nextRewardBeans, 500_000)
+  assert.equal(nextDay.nextRewardBeans, 200_000)
 
   const resetRescue = await a.rescue(200, 'next-day-1')
-  assert.equal(resetRescue.wallet.cashBeans, 500_000)
+  assert.equal(resetRescue.wallet.cashBeans, 200_000)
   assert.equal(resetRescue.rescue.freeRemaining, 2)
 })

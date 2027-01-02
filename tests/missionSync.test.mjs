@@ -19,7 +19,7 @@ const list = () => ({
   }))
 })
 const paid = {
-  dayKey, missionId: 'sl_set', claimedAt: resetAt - 5000, rewardBeans: 150000,
+  dayKey, missionId: 'sl_set', claimedAt: resetAt - 5000, rewardBeans: 50000,
   alreadyClaimed: false, wallet: { version: 6, cashBeans: 800000 }
 }
 
@@ -76,7 +76,7 @@ for (const alreadyClaimed of [false, true]) {
     const effect = missionUpdateEffect(ws)
     assert.deepEqual(effect, { refresh: true, silent: true })
     const toasts = [effect.silent ? null : 'WS', missionClaimToast(response)].filter(Boolean)
-    assert.deepEqual(toasts, alreadyClaimed ? [] : ['+15만콩 지급'])
+    assert.deepEqual(toasts, alreadyClaimed ? [] : ['+5만콩 지급'])
     const newer = { version: 7, cashBeans: 300000 }
     const accept = wallet => shouldApplyPortfolioVersion(wallet.version, response.wallet.version)
       ? response.wallet : wallet

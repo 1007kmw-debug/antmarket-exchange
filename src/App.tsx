@@ -3108,7 +3108,7 @@ export function App() {
         const freeLimit = emergencyRescue?.freeLimit ?? 3
         const hasFree = freeRemaining > 0
         const inCooldown = !hasFree && serverRescueCooldownLeft > 0
-        const rewardText = hasFree ? '500,000' : '200,000'
+        const rewardText = hasFree ? '200,000' : '100,000'
         const goEarnMore = () => {
           closeRescueModal()
           closeAllSheets()
@@ -3119,7 +3119,7 @@ export function App() {
         return (
           <BottomSheet label="무료 콩 충전" className="rescue-sheet" onClose={closeRescueModal}>
             <ModalHeader
-              title={hasFree ? '무료 콩 50만콩을 받을 수 있어요' : '20만콩 무료 충전을 받을 수 있어요'}
+              title={hasFree ? '무료 콩 20만콩을 받을 수 있어요' : '10만콩 무료 충전을 받을 수 있어요'}
               subtitle="보유 콩이 1만콩 미만이고 열린 포지션이 없을 때 충전돼요"
               onClose={closeRescueModal}
             />
@@ -3137,7 +3137,7 @@ export function App() {
                       <span>{freeRemaining} / {freeLimit}회</span>
                     </>
                   ) : (
-                    <span>오늘 {freeLimit}회 모두 사용 · 10분마다 20만{CURRENCY_UNIT}</span>
+                    <span>오늘 {freeLimit}회 모두 사용 · 10분마다 10만{CURRENCY_UNIT}</span>
                   )}
                 </span>
               </div>
@@ -3165,8 +3165,8 @@ export function App() {
                     : inCooldown
                       ? `${formatCooldownKorean(serverRescueCooldownLeft)} 후 받을 수 있어요`
                       : hasFree
-                        ? '50만콩 받기'
-                        : '20만콩 받기'}
+                        ? '20만콩 받기'
+                        : '10만콩 받기'}
               </button>
               <div className="modal-text-links">
                 <button type="button" className="modal-text-link" onClick={goEarnMore}>

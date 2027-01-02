@@ -28,28 +28,28 @@ export const DAILY_MISSIONS: MissionDef[] = [
     title: '손절(SL) 예약 1회 설정',
     desc: '자동 청산 예약으로 리스크 기준 세우기',
     target: 1,
-    reward: 150_000
+    reward: 50_000
   },
   {
     id: 'scale_in',
     title: '분할 진입 1회 실행',
     desc: '보유 포지션에서 물타기 또는 불타기',
     target: 1,
-    reward: 200_000
+    reward: 50_000
   },
   {
     id: 'win_streak_3',
     title: '3연속 수익 청산',
     desc: '손실 없이 연속으로 3회 수익 실현',
     target: 3,
-    reward: 400_000
+    reward: 150_000
   },
   {
     id: 'delist_survive',
     title: '상폐 시즌 생존 청산 1회',
     desc: '참여 종목 상장폐지 시 수익 청산 또는 손절 방어',
     target: 1,
-    reward: 250_000
+    reward: 100_000
   }
 ]
 

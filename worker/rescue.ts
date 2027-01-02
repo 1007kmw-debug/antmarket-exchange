@@ -12,8 +12,8 @@ import { OrderError } from './trading.ts'
 
 export const EMERGENCY_RESCUE_STORAGE_KEY = 'emergency-rescue-v1'
 export const EMERGENCY_FREE_LIMIT = 3
-export const EMERGENCY_FREE_REWARD = 500_000
-export const EMERGENCY_BASIC_REWARD = 200_000
+export const EMERGENCY_FREE_REWARD = 200_000
+export const EMERGENCY_BASIC_REWARD = 100_000
 export const EMERGENCY_COOLDOWN_MS = 10 * 60 * 1000
 export const EMERGENCY_ELIGIBLE_MAX_CASH = 10_000
 

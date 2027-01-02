@@ -279,7 +279,7 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
   return <div data-tour-id="games">
     <section className="section-card league-open">
       <h3><TrophyNavIcon size={18}/> 열린 대회 · 대결</h3>
-      <p className="league-note">참가만 해도 일간 +30만콩 · 주간 +100만콩 · 월간 +300만콩을 즉시 받아요.</p>
+      <p className="league-note">참가만 해도 일간 +5만콩 · 주간 +15만콩 · 월간 +30만콩을 즉시 받아요.</p>
       <ContestSummary league={league} rank={rank} variant="tiles"/>
       <button data-tour-demo className="pair" onClick={openDuel}><b>친구와 대결하기</b>
         <span>{duel?.status === 'active' ? '진행 중' : duel?.status === 'waiting' ? '코드 확인' : '코드 입장 · 만들기'} ›</span>
@@ -305,7 +305,7 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
             </b>
           </span>
         </div>
-        <p>매일 오전 9시에 기준가와 비교해요. 보합은 적중에서 제외돼요. 맞히면 +30만콩~100만콩을 받아요 (연속 적중 시 10만콩씩 증가).</p>
+        <p>매일 오전 9시에 기준가와 비교해요. 보합은 적중에서 제외돼요. 맞히면 +10만~30만콩을 받아요 (연속 적중 시 5만콩씩 증가).</p>
         <div className="vote-actions">
           {(['long', 'short'] as const).map((side, i) =>
             <button key={side} aria-pressed={prediction.choice === side}

@@ -103,7 +103,7 @@ test('sessions and mission whitelist required, SL and scale-in track committed q
   await a.claim('sl_set',400,{ completed:true, rewardBeans:1e9 })
   const first = await a.list()
   assert.deepEqual(first.missions.map(m => [m.id,m.target,m.rewardBeans]),[
-    ['sl_set',1,150000],['scale_in',1,200000],['win_streak_3',3,400000],['delist_survive',1,250000]
+    ['sl_set',1,50000],['scale_in',1,50000],['win_streak_3',3,150000],['delist_survive',1,100000]
   ])
   await a.open({ marginBeans:10000 })
   await a.limits({ slPrice:base },400)
@@ -180,7 +180,7 @@ test('only final cumulative PnL counts once, neutral holds, loss resets but comp
   const state = await a.list()
   assert.equal(state.winStreak,0)
   assert.equal(mission(state,'win_streak_3').progress,3)
-  assert.equal((await a.claim('win_streak_3')).rewardBeans,400000)
+  assert.equal((await a.claim('win_streak_3')).rewardBeans,150000)
 })
 
 test('halt awards shield, positive frozen short, prior net winners only in same season', async t => {
@@ -212,7 +212,7 @@ test('halt awards shield, positive frozen short, prior net winners only in same 
     assert.equal(mission(state,'delist_survive').completed,[shield,short,winner].includes(a))
   }
   assert.equal((await short.list()).winStreak,1)
-  assert.equal((await winner.claim('delist_survive')).rewardBeans,250000)
+  assert.equal((await winner.claim('delist_survive')).rewardBeans,100000)
 })
 
 test('pre-exit-only halt retries after DB failure without changing the original KST day', async t => {
@@ -247,7 +247,7 @@ test('one atomic payment across concurrent claims, retries, restart and private 
   const responses = await Promise.all([a.claim('sl_set'),a.claim('sl_set',200,{ rewardBeans:1e9 })])
   const paid = responses.find(r => !r.alreadyClaimed)
   assert.equal(responses.filter(r => r.alreadyClaimed).length,1)
-  assert.equal(paid.wallet.cashBeans, before.wallet.cashBeans + 150000)
+  assert.equal(paid.wallet.cashBeans, before.wallet.cashBeans + 50000)
   assert.equal(paid.wallet.version, before.wallet.version + 1)
   assert.deepEqual(market,snapshot())
   assert.equal(other.sent.length,0)
@@ -278,7 +278,7 @@ test('D1 nonce protects two concurrent reads even without the DO queue', async t
   const pay = () => claimReward(fx.DB, a.internalId, 'sl_set', fx.getNow())
   const results = await Promise.all([pay(),pay()])
   assert.deepEqual(results.map(r => r.alreadyClaimed).sort(), [false,true])
-  assert.ok(results.every(r => r.cashBeans === 1050000 && r.version === 3))
+  assert.ok(results.every(r => r.cashBeans === 950000 && r.version === 3))
   assert.equal(fx.sql.prepare("SELECT count(*) n FROM ledger_entries WHERE type='mission_reward'").get().n,1)
 })
 
@@ -325,7 +325,7 @@ test('each ultra asset pays delist_survive once after an actual shield settlemen
     assert.equal(room.status, 'delisted')
     assert.equal(mission(await a.list(),'delist_survive').completed, true)
     const paid = await a.claim('delist_survive')
-    assert.equal(paid.rewardBeans, 250000)
+    assert.equal(paid.rewardBeans, 100000)
     assert.equal(paid.alreadyClaimed, false)
     assert.equal((await a.claim('delist_survive')).alreadyClaimed, true)
     room.relistAt = fx.hub.market.nowSec

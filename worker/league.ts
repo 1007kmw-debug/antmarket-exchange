@@ -33,15 +33,15 @@ const rewards: Record<Tier, [number, number, number]> = {
   monthly: [20_000_000, 10_000_000, 5_000_000]
 }
 const joinRewards: Record<Tier, number> = {
-  daily: 300_000,
-  weekly: 1_000_000,
-  monthly: 3_000_000
+  daily: 50_000,
+  weekly: 150_000,
+  monthly: 300_000
 }
 const INVITE = 1_000_000
 const INVITE_CAP = 20
-const HIT = 300_000
-const HIT_STEP = 100_000
-const HIT_MAX = 1_000_000
+const HIT = 100_000
+const HIT_STEP = 50_000
+const HIT_MAX = 300_000
 const predictionReward = (priorStreak: number) =>
   Math.min(HIT_MAX, HIT + Math.max(0, priorStreak) * HIT_STEP)
 type Vote = 'long' | 'short'
