@@ -1,5 +1,6 @@
 import { authorizedReset, League, leagueRoutes, resetPath, type LeagueState } from './league.ts'
 import { COIN_BY_ID } from '../src/coins.ts'
+import { observerTalk } from './botTalk.ts'
 import { COPY, type CopyMode } from '../src/copy.ts'
 import { getRoomLivePrice } from '../src/chartUtils.ts'
 import { calcRefChangePct, kst09SessionDay, type DailyOpenSnapshot } from '../src/dailyOpen.ts'
@@ -465,7 +466,9 @@ export function serializeRoomSnapshot(
     phase: room.phase,
     candles: room.candles.slice(-MAX_CANDLES).map(serializeCandle),
     chat,
-    feed: room.feed.slice(0, ROOM_FEED_LIMIT).map(f => serializeFeedItem(f, market.nowSec, serverTimeMs)),
+    feed: [...room.feed, ...observerTalk(COIN_BY_ID[coinId], room, market.nowSec)]
+      .sort((a, b) => b.at - a.at).slice(0, ROOM_FEED_LIMIT)
+      .map(f => serializeFeedItem(f, market.nowSec, serverTimeMs)),
     liquidations: room.liquidations
       .slice(0, ROOM_LIQ_LIMIT)
       .map(l => serializeLiquidation(l, market.nowSec, serverTimeMs))
@@ -905,6 +908,7 @@ export class MarketHub {
       if (id && this.market.rooms[id]?.status === 'active') paths.set(id, [])
     }
 
+    const tickStart = this.market.nowSec
     for (let step = 0; step < HUB_SUBSTEPS_PER_TICK; step++) {
       const before = this.market.activeCoins.map(c => {
         const r = this.market.rooms[c.id]
@@ -1031,6 +1035,9 @@ export class MarketHub {
       const cursor = this.lastFeedIdByCoin.get(c.id)
       const fresh: PublicFeedItemDto[] = this.dynamics.drain(room)
         .map(f => serializeFeedItem(f, this.market.nowSec, serverTime))
+      for (const item of observerTalk(c, room, this.market.nowSec, tickStart)) {
+        fresh.push(serializeFeedItem(item, this.market.nowSec, serverTime))
+      }
       // Alerts have a separate queue so cursor resets or 12+ bot items cannot bury them.
       for (const f of room.feed) {
         if (f.id === cursor) break

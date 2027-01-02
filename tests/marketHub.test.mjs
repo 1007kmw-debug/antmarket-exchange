@@ -2,10 +2,74 @@ import test from 'node:test'
 import { LivePlayback } from '../src/livePlayback.ts'
 import { applyMarketTick } from '../src/marketSync.ts'
 import { createMarket, stepMarket } from '../src/engine.ts'
+import { COIN_POOL } from '../src/coins.ts'
+import { filterTalkFeed, shouldShowAiBadge } from '../src/alertFeed.ts'
+import { botLine, observerTalk } from '../worker/botTalk.ts'
 import assert from 'node:assert/strict'
 import { createFixture } from './hubFixture.mjs'
 import worker from '../worker/index.ts'
-import { HUB_TICK_MS, reconcileMarketCatalog, validateChatMessage } from '../worker/marketHub.ts'
+import { HUB_TICK_MS, reconcileMarketCatalog, serializeRoomSnapshot, validateChatMessage } from '../worker/marketHub.ts'
+
+test('all 20 permanent and 4 rotating listings have distinct AI talk even after trading bots exit', () => {
+  assert.equal(COIN_POOL.length, 24)
+  assert.equal(COIN_POOL.filter(c => c.delistable).length, 4)
+  const market = createMarket('test', () => 0.5, 'ultra-only')
+  market.nowSec = 30
+  const unique = new Set()
+  for (const coin of COIN_POOL) {
+    for (let i = 0; i < 32; i++) {
+      const line = botLine(coin, i)
+      assert.ok(line.trim())
+      assert.ok(validateChatMessage(line).ok, line)
+      if (i < 8 && i % 2 === 0) unique.add(line)
+    }
+    const room = { ...market.rooms.mon, coinId: coin.id, phaseElapsed: 30, feed: [], botPositions: [] }
+    market.rooms[coin.id] = room
+    const snap = serializeRoomSnapshot(market, coin.id, [], 30000)
+    const bots = filterTalkFeed(snap.feed, 'chat')
+    assert.equal(bots.length, 3)
+    assert.ok(bots.every(b => b.coinId === coin.id && b.text.trim() && b.sender && shouldShowAiBadge(b)))
+    assert.equal(new Set(bots.map(b => b.text)).size, 3)
+    const ticks = []
+    for (let t = 2; t <= 30; t += 2) {
+      ticks.push(...observerTalk(coin, { ...room, phaseElapsed: t }, t, t - 2))
+    }
+    assert.deepEqual(ticks.reverse().map(b => b.id), bots.map(b => b.id))
+    assert.deepEqual(room.feed, [])
+    assert.deepEqual(observerTalk(coin, { ...room, status: 'delisted' }, 30), [])
+    assert.notEqual(observerTalk(coin, { ...room, roundNum: 2 }, 30)[0].id, bots[0].id)
+  }
+  assert.equal(unique.size, 96)
+})
+
+test('unmapped listings use sector and general lines, recent engine messages suppress observers', () => {
+  const sector = { id: 'future', theme: 'semi' }
+  assert.match(botLine(sector, 0), /칩/)
+  assert.ok(botLine({ ...sector, theme: 'future' }, 0).trim())
+  const room = createMarket('test', () => .5).rooms.mon
+  room.phaseElapsed = 8
+  const coin = COIN_POOL.find(c => c.id === 'mon')
+  const [item] = observerTalk(coin, room, 8)
+  room.feed.unshift({ ...item, at: item.at - 1, sender: 'other' })
+  assert.deepEqual(observerTalk(coin, room, 8), [])
+})
+
+test('subscribed new listing continues receiving AI talk through the hub without trading bots', async t => {
+  const fx = createFixture(t)
+  const conn = await fx.connectWs(await fx.createGuest('테스터'))
+  const room = fx.hub.market.rooms.offtime
+  room.botPositions = []
+  await conn.sendClient('room.subscribe', { coinId: 'offtime' })
+  for (let i = 0; i < 10; i++) {
+    fx.advanceTime(HUB_TICK_MS)
+    await fx.hub.alarm()
+  }
+  const items = conn.sent.filter(m => m.type === 'market.tick')
+    .flatMap(m => m.payload.roomFeed ?? []).filter(shouldShowAiBadge)
+  assert.equal(items.length, 2)
+  assert.notEqual(items[0].sender, items[1].sender)
+  assert.ok(items.every(i => i.coinId === 'offtime' && !room.feed.some(f => f.id === i.id)))
+})
 
 const FORBIDDEN_KEYS = new Set([
   'rugAtSec',
