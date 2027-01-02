@@ -53,7 +53,7 @@ test('three contest tiers grant permanent podium badges only to winners and reje
     fx.sql.prepare('UPDATE wallets SET cash=cash+? WHERE user_id=?').run(400 - i, u.internalId)
   }
   const [a,b,c,d] = users
-  assert.equal(new Set(CHAT_BADGES.map(b => b.id)).size, 6)
+  assert.equal(new Set(CHAT_BADGES.map(b => b.id)).size, 8)
   assert.equal((await fx.sendApi('badges/me')).status, 401)
   for (const body of [{ badgeId: 'monthly_1st' }, {}, { badgeId: 'fake' }]) await a.call('badges/equip', body, 400)
   fx.advanceTime(60000)
@@ -180,4 +180,89 @@ test('likes toggle per account, persist in both histories and respect blocks and
   assert.equal(sub.drain().length, 0)
   await fx.sendApi('me/blocks/' + a.publicId, 'PUT', c.cookie)
   await like(c, 400)
+})
+
+test('asset_50m and asset_100m unlock progressively on marked equity and survive a fall', async t => {
+  const fx = createFixture(t)
+  const a = await member(fx)
+  fx.sql.prepare('UPDATE wallets SET cash=40000000 WHERE user_id=?').run(a.internalId)
+  await a.call('orders/open', { coinId: 'mon', side: 'long', leverage: 1, marginBeans: 20000000 })
+  assert.deepEqual((await a.badges()).unlockedBadges, ['asset_10m'])
+
+  // Open deducts 20M margin from 40M cash -> remaining cash 20M.
+  // At mult 1.6: totalEquity = 20M + 20M * 1.6 = 52M -> unlocks asset_50m (not asset_100m yet).
+  fx.hub.market.rooms.mon.mult = 1.6
+  fx.advanceTime(2000)
+  await fx.hub.alarm()
+  assert.deepEqual((await a.badges()).unlockedBadges.sort(), ['asset_10m', 'asset_50m'])
+
+  // At mult 4.1: totalEquity = 20M + 20M * 4.1 = 102M -> unlocks asset_100m.
+  fx.hub.market.rooms.mon.mult = 4.1
+  fx.advanceTime(2000)
+  await fx.hub.alarm()
+  fx.restart()
+  assert.deepEqual((await a.badges()).unlockedBadges.sort(), ['asset_100m', 'asset_10m', 'asset_50m'])
+
+  // Survives equity drop after restart.
+  fx.hub.market.rooms.mon.mult = 0.5
+  fx.advanceTime(2000)
+  await fx.hub.alarm()
+  assert.deepEqual((await a.badges()).unlockedBadges.sort(), ['asset_100m', 'asset_10m', 'asset_50m'])
+})
+
+test('admin badge grant API requires ADMIN_RESET_KEY and supports unlock_all and reset', async t => {
+  const adminKey = crypto.randomUUID()
+  for (const configuredKey of [undefined, '', '   ', crypto.randomUUID()]) {
+    const fx = createFixture(t, { adminKey: configuredKey })
+    const res = await fx.sendApi('admin/badges/grant', 'POST', '', { mode: 'unlock_all', nickname: 'test' }, { 'X-Admin-Key': adminKey })
+    assert.equal(res.status, 404)
+    const direct = await fx.hub.fetch(new Request('https://market-hub/api/admin/badges/grant', {
+      method: 'POST',
+      headers: { 'X-Admin-Key': adminKey, 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'unlock_all', nickname: 'test' })
+    }))
+    assert.equal(direct.status, 404)
+  }
+
+  const fx = createFixture(t, { adminKey })
+  const a = await member(fx)
+  const b = await member(fx)
+  fx.sql.prepare('UPDATE users SET nickname=? WHERE id=?').run('중복테스터', a.internalId)
+  fx.sql.prepare('UPDATE users SET nickname=? WHERE id=?').run('유일테스터', b.internalId)
+
+  const grant = (body, headers = { 'X-Admin-Key': adminKey }) =>
+    fx.sendApi('admin/badges/grant', 'POST', '', body, headers)
+
+  assert.equal((await fx.sendApi('admin/badges/grant', 'GET', '', undefined, { 'X-Admin-Key': adminKey })).status, 404)
+  assert.equal((await grant({ mode: 'bad', userId: a.publicId })).status, 400)
+  assert.equal((await grant({ mode: 'unlock_all' })).status, 400)
+  assert.equal((await grant({ mode: 'unlock_all', userId: 'missing-id' })).status, 404)
+
+  // Unlock by unique nickname
+  const byNick = await grant({ mode: 'unlock_all', nickname: '유일테스터' })
+  assert.equal(byNick.status, 200)
+  const nickJson = await byNick.json()
+  assert.equal(nickJson.ok, true)
+  assert.equal(nickJson.user.publicId, b.publicId)
+  assert.equal(nickJson.profile.unlockedBadges.length, 8)
+  assert.deepEqual((await b.badges()).unlockedBadges.sort(), CHAT_BADGES.map(x => x.id).sort())
+
+  // Duplicate nickname returns 409; specifying userId(publicId) succeeds.
+  fx.sql.prepare('UPDATE users SET nickname=? WHERE id=?').run('중복테스터', b.internalId)
+  assert.equal((await grant({ mode: 'unlock_all', nickname: '중복테스터' })).status, 409)
+  const byPublicId = await grant({ mode: 'unlock_all', userId: a.publicId })
+  assert.equal(byPublicId.status, 200)
+
+  // Equip 1억콩 클럽 and persist across restart
+  await a.call('badges/equip', { badgeId: 'asset_100m' })
+  fx.restart()
+  assert.equal((await a.badges()).equippedBadge, 'asset_100m')
+
+  // Reset clears unlocks and equipped badge across restart
+  const resetRes = await grant({ mode: 'reset', userId: a.internalId })
+  assert.equal(resetRes.status, 200)
+  const resetJson = await resetRes.json()
+  assert.deepEqual(resetJson.profile, { unlockedBadges: [], equippedBadge: null })
+  fx.restart()
+  assert.deepEqual(await a.badges(), { unlockedBadges: [], equippedBadge: null })
 })

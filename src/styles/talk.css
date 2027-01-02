@@ -199,7 +199,8 @@
   border-bottom: 1px solid var(--line-soft);
 }
 
-.feed-post.badge-monthly_1st {
+.feed-post.badge-monthly_1st,
+.feed-post.badge-asset_100m {
   border-left: 3px solid #f59e0b;
   padding-left: 15px;
 }

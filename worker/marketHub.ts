@@ -1,4 +1,4 @@
-import { Chat, type ChatMeta } from './chat.ts'
+import { adminBadgeGrantPath, authorizedAdminBadgeGrant, Chat, type ChatMeta } from './chat.ts'
 import type { BadgeProfile } from '../src/chatBadges.ts'
 import { authorizedReset, League, leagueRoutes, resetPath, type LeagueState } from './league.ts'
 import { COIN_BY_ID } from '../src/coins.ts'
@@ -729,7 +729,8 @@ export class MarketHub {
   }
 
   fetch(request: Request) {
-    if (new URL(request.url).pathname === resetPath) {
+    const pathname = new URL(request.url).pathname
+    if (pathname === resetPath) {
       const headers = { 'cache-control': 'no-store' }
       if (!authorizedReset(request, this.env.ADMIN_RESET_KEY)) {
         return Promise.resolve(Response.json({ error: 'Not found' }, { status: 404, headers }))
@@ -746,6 +747,58 @@ export class MarketHub {
         if (!reset) return Response.json({ error: 'Already reset' }, { status: 409, headers })
         this.league.clear()
         return Response.json({ ok: true }, { headers })
+      })
+    }
+    if (pathname === adminBadgeGrantPath) {
+      const headers = { 'cache-control': 'no-store' }
+      if (!authorizedAdminBadgeGrant(request, this.env.ADMIN_RESET_KEY)) {
+        return Promise.resolve(Response.json({ error: 'Not found' }, { status: 404, headers }))
+      }
+      return this.enqueue(async () => {
+        const body = await request.json().catch(() => null) as Record<string, unknown> | null
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return Response.json({ error: 'Invalid payload' }, { status: 400, headers })
+        }
+        const mode = body.mode
+        if (mode !== 'unlock_all' && mode !== 'reset') {
+          return Response.json({ error: 'Invalid mode' }, { status: 400, headers })
+        }
+        const userId = typeof body.userId === 'string' ? body.userId.trim() : ''
+        const nickname = typeof body.nickname === 'string' ? body.nickname.trim() : ''
+        if (!userId && !nickname) {
+          return Response.json({ error: 'userId or nickname required' }, { status: 400, headers })
+        }
+        let target: { id: string; public_id: string; nickname: string } | null = null
+        if (userId) {
+          target = await this.env.DB
+            .prepare('SELECT id, public_id, nickname FROM users WHERE id = ? OR public_id = ? LIMIT 1')
+            .bind(userId, userId)
+            .first<{ id: string; public_id: string; nickname: string }>()
+          if (!target) return Response.json({ error: 'User not found' }, { status: 404, headers })
+        } else {
+          const rows = await this.env.DB
+            .prepare('SELECT id, public_id, nickname FROM users WHERE nickname = ? ORDER BY updated_at DESC LIMIT 5')
+            .bind(nickname)
+            .all<{ id: string; public_id: string; nickname: string }>()
+          if (rows.results.length === 0) {
+            return Response.json({ error: 'User not found' }, { status: 404, headers })
+          }
+          if (rows.results.length > 1) {
+            return Response.json(
+              {
+                error: '동일 닉네임 계정이 여러 개입니다. userId(publicId)를 지정하세요.',
+                matches: rows.results.map(r => ({ publicId: r.public_id, nickname: r.nickname }))
+              },
+              { status: 409, headers }
+            )
+          }
+          target = rows.results[0]
+        }
+        const profile = await this.chat.adminGrant(target.id, mode)
+        return Response.json(
+          { ok: true, mode, user: { publicId: target.public_id, nickname: target.nickname }, profile },
+          { headers }
+        )
       })
     }
     return this.serial(() => this.handleRequest(request))

@@ -19,22 +19,31 @@ export function MiniBullMark({ size = 18 }: { size?: number }) {
   )
 }
 
+export function DefaultProfileMark({ size = 28 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="9" r="4" fill="currentColor" />
+      <path d="M4.5 22C4.9 17.5 8 15 12 15C16 15 19.1 17.5 19.5 22Z" fill="currentColor" />
+    </svg>
+  )
+}
+
 export function ChatBadgeAvatar({
-  nickname,
   badgeId,
   size = 'md'
 }: {
-  nickname: string
+  nickname?: string
   badgeId?: BadgeId | null
   size?: 'md' | 'sm'
 }) {
   const visual = getBadgeVisual(badgeId)
   const sizeClass = size === 'sm' ? ' size-sm' : ''
   if (!badgeId || !visual) {
-    const letter = (nickname.trim()[0] || '야').toUpperCase()
     return (
       <span className={`chat-avatar-wrap plain${sizeClass}`} aria-hidden="true">
-        <span className="chat-avatar-core plain">{letter}</span>
+        <span className="chat-avatar-core plain">
+          <DefaultProfileMark size={size === 'sm' ? 24 : 28} />
+        </span>
       </span>
     )
   }

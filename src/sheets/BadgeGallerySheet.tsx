@@ -33,6 +33,7 @@ export function BadgeGallerySheet({
   const totalCount = CHAT_BADGES.length
   const progressPct = Math.round((unlockedCount / totalCount) * 100)
   const selectedVisual = getBadgeVisual(selected)
+  const isSelectedLocked = selected !== null && !unlockedSet.has(selected)
   const accentClass = selectedVisual?.accentBar ? ` badge-${selected}` : ''
   const displayNick = nickname.trim() || '야수개미'
 
@@ -83,21 +84,21 @@ export function BadgeGallerySheet({
       <div className="badge-grid">
         {CHAT_BADGES.map(badge => {
           const unlocked = unlockedSet.has(badge.id)
-          const active = unlocked && selected === badge.id
+          const active = selected === badge.id
           const visual = getBadgeVisual(badge.id)
           return (
             <button
               key={badge.id}
               type="button"
               className={`badge-card${unlocked ? ' unlocked' : ' locked'}${active ? ' selected' : ''}`}
-              disabled={!unlocked || busy}
+              disabled={busy}
               aria-pressed={active}
               onClick={() => setSelected(badge.id)}
             >
               <div className="badge-card-top">
                 <ChatBadgeAvatar nickname={displayNick} badgeId={badge.id} size="sm" />
-                <span className={`badge-card-status${active ? ' selected' : unlocked ? ' unlocked' : ''}`}>
-                  {active ? '선택됨' : unlocked ? '보유' : '🔒'}
+                <span className={`badge-card-status${active && unlocked ? ' selected' : unlocked ? ' unlocked' : ''}`}>
+                  {active && !unlocked ? '🔒 미리보기' : active ? '선택됨' : unlocked ? '보유' : '🔒'}
                 </span>
               </div>
               <ChatTitlePill badgeId={badge.id} />
@@ -128,10 +129,10 @@ export function BadgeGallerySheet({
         <button
           type="button"
           className="modal-primary-btn"
-          disabled={busy}
-          onClick={() => onEquip(selected)}
+          disabled={busy || isSelectedLocked}
+          onClick={() => { if (!isSelectedLocked) void onEquip(selected) }}
         >
-          {busy ? '적용하는 중...' : '장착 완료'}
+          {busy ? '적용하는 중...' : isSelectedLocked ? '달성 후 장착 가능' : '장착 완료'}
         </button>
         {!isServerMode && (
           <p className="badge-local-note">실시간 서버 연결 시 뱃지 해금과 장착이 계정에 저장돼요.</p>

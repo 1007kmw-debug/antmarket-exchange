@@ -1,4 +1,4 @@
-import { CHAT_BADGES, CLUB_THRESHOLD, type BadgeId, type BadgeProfile } from '../src/chatBadges.ts'
+import { ASSET_BADGE_TIERS, CHAT_BADGES, CLUB_THRESHOLD, type BadgeId, type BadgeProfile } from '../src/chatBadges.ts'
 import { COIN_BY_ID } from '../src/coins.ts'
 import type { MarketState } from '../src/engine.ts'
 import { calcServerPositionPnl, calcServerTotalEquity } from '../src/tradingAdapter.ts'
@@ -7,12 +7,27 @@ import type { D1Database } from './index.ts'
 import type { DurableObjectStorage } from './marketHub.ts'
 import { OrderError } from './trading.ts'
 
+export const adminBadgeGrantPath = '/api/admin/badges/grant'
+
+export function authorizedAdminBadgeGrant(request: Request, key?: string): boolean {
+  const supplied = request.headers.get('X-Admin-Key')
+  if (request.method !== 'POST' || !key?.trim() || !supplied || supplied.length !== key.length) return false
+  let mismatch = 0
+  for (let i = 0; i < key.length; i++) mismatch |= supplied.charCodeAt(i) ^ key.charCodeAt(i)
+  return mismatch === 0
+}
+
 export type ChatMeta = {
   badgeId: BadgeId | null
   holdingSide: 'long' | 'short' | null
   positionCard: PositionCard | null
   likeCount: number
 }
+
+const MAX_ASSET_THRESHOLD = ASSET_BADGE_TIERS[ASSET_BADGE_TIERS.length - 1].threshold
+const ALL_ASSET_BADGES: BadgeId[] = ASSET_BADGE_TIERS.map(t => t.id)
+const unlockedAssetBadges = (equity: number): BadgeId[] =>
+  ASSET_BADGE_TIERS.filter(tier => equity >= tier.threshold).map(tier => tier.id)
 
 const metaKey = (id: string) => `chat-meta:${id}` as const
 const likeKey = (id: string, user: string) => `chat-like:${id}:${user}`
@@ -24,12 +39,22 @@ export class Chat {
   private market: MarketState
   private db: D1Database
   private tracking = new Map<string, PortfolioSnapshotPayload>()
-  private crossed = new Set<string>()
+  private pendingAwards = new Map<string, Set<BadgeId>>()
 
   constructor(storage: DurableObjectStorage, market: MarketState, db: D1Database) {
     this.storage = storage
     this.market = market
     this.db = db
+  }
+
+  private queueAwards(user: string, badges: BadgeId[]) {
+    if (!badges.length) return
+    let set = this.pendingAwards.get(user)
+    if (!set) {
+      set = new Set()
+      this.pendingAwards.set(user, set)
+    }
+    for (const badge of badges) set.add(badge)
   }
 
   async profile(user: string): Promise<BadgeProfile> {
@@ -54,6 +79,23 @@ export class Chat {
     return profile
   }
 
+  async adminGrant(user: string, mode: 'unlock_all' | 'reset'): Promise<BadgeProfile> {
+    if (mode === 'reset') {
+      this.pendingAwards.delete(user)
+      await this.storage.transaction(async tx => {
+        await tx.delete(profileKey(user))
+      })
+      return { unlockedBadges: [], equippedBadge: null }
+    }
+    const profile = await this.profile(user)
+    const next: BadgeProfile = {
+      unlockedBadges: CHAT_BADGES.map(b => b.id),
+      equippedBadge: profile.equippedBadge
+    }
+    await this.storage.put(profileKey(user), next)
+    return next
+  }
+
   private mark = (id: string) => {
     const room = this.market.rooms[id]
     return room.settlement?.lastTradingPrice ?? room.mult * COIN_BY_ID[id].basePrice
@@ -69,9 +111,9 @@ export class Chat {
           (SELECT 1 FROM user_positions p WHERE p.user_id=w.user_id AND p.status='open'))`)
         .bind(...ids, CLUB_THRESHOLD).all<{ id: string; cash: number }>()
       for (const { id, cash } of rows.results) {
-        if (cash >= CLUB_THRESHOLD) {
+        if (cash >= MAX_ASSET_THRESHOLD) {
           this.tracking.delete(id)
-          this.crossed.add(id)
+          this.queueAwards(id, ALL_ASSET_BADGES)
         } else this.track(id, await snapshot(id))
       }
     }
@@ -90,10 +132,9 @@ export class Chat {
   }
 
   private evaluate(user: string, snapshot: PortfolioSnapshotPayload) {
-    if (calcServerTotalEquity(snapshot.wallet, snapshot.positions, this.mark).totalEquity >= CLUB_THRESHOLD) {
-      this.crossed.add(user)
-      this.tracking.delete(user)
-    }
+    const equity = calcServerTotalEquity(snapshot.wallet, snapshot.positions, this.mark).totalEquity
+    this.queueAwards(user, unlockedAssetBadges(equity))
+    if (equity >= MAX_ASSET_THRESHOLD) this.tracking.delete(user)
   }
 
   revalue() {
@@ -101,9 +142,9 @@ export class Chat {
   }
 
   async flush() {
-    for (const user of this.crossed) {
-      await this.award(user, ['asset_10m'])
-      this.crossed.delete(user)
+    for (const [user, badges] of this.pendingAwards) {
+      await this.award(user, [...badges])
+      this.pendingAwards.delete(user)
     }
   }
 

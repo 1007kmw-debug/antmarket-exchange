@@ -1,3 +1,4 @@
+import { adminBadgeGrantPath, authorizedAdminBadgeGrant } from './chat.ts'
 import { authorizedReset, leagueRoutes, resetPath } from './league.ts'
 import { aitOrigins } from '../src/aitConfig.ts'
 import {
@@ -161,6 +162,9 @@ export default {
     if (url.pathname === resetPath && !authorizedReset(request, env.ADMIN_RESET_KEY)) {
       return json({ error: 'Not found' }, 404)
     }
+    if (url.pathname === adminBadgeGrantPath && !authorizedAdminBadgeGrant(request, env.ADMIN_RESET_KEY)) {
+      return json({ error: 'Not found' }, 404)
+    }
     const origin = request.headers.get('origin')
     if (!origin || origin === url.origin) return routes.fetch(request, env)
     if (url.protocol !== 'https:' || !aitOrigins.includes(origin)) {
@@ -217,6 +221,25 @@ const routes = {
         })
       } catch {
         return json({ error: 'League unavailable' }, 503)
+      }
+    }
+
+    if (url.pathname === adminBadgeGrantPath) {
+      try {
+        if (!env.MARKET_HUB) return json({ error: 'MarketHub unavailable' }, 503)
+        const body = request.body ? await request.text() : ''
+        if (body.length > 4096) return json({ error: 'Invalid payload' }, 413)
+        const hub = env.MARKET_HUB.get(env.MARKET_HUB.idFromName(HUB_INSTANCE_NAME))
+        return await hub.fetch('https://market-hub' + adminBadgeGrantPath, {
+          method: 'POST',
+          headers: {
+            'X-Admin-Key': request.headers.get('X-Admin-Key')!,
+            'content-type': 'application/json'
+          },
+          body
+        })
+      } catch {
+        return json({ error: 'Badge admin unavailable' }, 503)
       }
     }
 

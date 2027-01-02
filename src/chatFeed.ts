@@ -60,6 +60,20 @@ export const BADGE_VISUAL_BY_ID: Record<BadgeId, BadgeVisualMeta> = {
     unlockHint: '총자산 1,000만콩 달성 시 해금',
     accentBar: null,
     winnerNick: false
+  },
+  asset_50m: {
+    id: 'asset_50m',
+    symbol: '💠',
+    unlockHint: '총자산 5,000만콩 달성 시 해금',
+    accentBar: null,
+    winnerNick: false
+  },
+  asset_100m: {
+    id: 'asset_100m',
+    symbol: '⚜️',
+    unlockHint: '총자산 1억콩 달성 시 해금',
+    accentBar: 'gold',
+    winnerNick: true
   }
 }
 

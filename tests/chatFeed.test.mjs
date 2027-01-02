@@ -28,8 +28,8 @@ function msg(overrides = {}) {
   }
 }
 
-test('all 6 CHAT_BADGES have matching visual metadata and champion accents', () => {
-  assert.equal(CHAT_BADGES.length, 6)
+test('all 8 CHAT_BADGES have matching visual metadata and champion accents', () => {
+  assert.equal(CHAT_BADGES.length, 8)
   for (const badge of CHAT_BADGES) {
     const meta = BADGE_VISUAL_BY_ID[badge.id]
     assert.ok(meta, badge.id)
@@ -40,6 +40,12 @@ test('all 6 CHAT_BADGES have matching visual metadata and champion accents', () 
   assert.equal(BADGE_VISUAL_BY_ID.weekly_1st.accentBar, 'crimson')
   assert.equal(BADGE_VISUAL_BY_ID.daily_1st.accentBar, null)
   assert.equal(BADGE_VISUAL_BY_ID.contest_top3.winnerNick, false)
+  assert.equal(BADGE_VISUAL_BY_ID.asset_50m.symbol, '💠')
+  assert.equal(BADGE_VISUAL_BY_ID.asset_50m.accentBar, null)
+  assert.equal(BADGE_VISUAL_BY_ID.asset_50m.winnerNick, false)
+  assert.equal(BADGE_VISUAL_BY_ID.asset_100m.symbol, '⚜️')
+  assert.equal(BADGE_VISUAL_BY_ID.asset_100m.accentBar, 'gold')
+  assert.equal(BADGE_VISUAL_BY_ID.asset_100m.winnerNick, true)
 })
 
 test('resolveChatHoldingSide preserves explicit null over legacy senderSide', () => {
