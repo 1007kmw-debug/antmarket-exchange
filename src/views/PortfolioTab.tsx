@@ -7,7 +7,9 @@ import { Segments } from './Lobby'
 import { ProfitHistory } from './ProfitHistory'
 import { Graveyard } from './MarketTab'
 import { COIN_BY_ID } from '../coins'
-import { type TradeReceiptDto, type WalletDto } from '../api'
+import { type BadgeProfile, type TradeReceiptDto, type WalletDto } from '../api'
+import { CHAT_BADGES } from '../chatBadges'
+import { getChatBadgeDef } from '../chatFeed'
 import { receiptToHistoryRow } from '../tradingAdapter'
 import { calcPositionValue, type MarketState } from '../engine'
 import {
@@ -31,6 +33,8 @@ type Props = {
   openAccount: () => void
   canRescue?: boolean
   onOpenRescue?: () => void
+  badgeProfile?: BadgeProfile
+  openBadges?: () => void
   links: Omit<ComponentProps<typeof AccountLinks>, 'account' | 'hidden'>
 }
 
@@ -45,6 +49,8 @@ export function PortfolioTab({
   openAccount,
   canRescue = false,
   onOpenRescue,
+  badgeProfile,
+  openBadges,
   links
 }: Props) {
   const [hidden, hide] = useState(false)
@@ -123,6 +129,21 @@ export function PortfolioTab({
           <Metric label="승패 기록">{winCount + lossCount}건</Metric>
           {next ? <Metric label={levels[level + 1] + '까지'}>{next - activity}건</Metric> : <b>최고 등급 달성</b>}
         </div>
+        {openBadges && (() => {
+          const unlockedCount = badgeProfile?.unlockedBadges.length ?? 0
+          const equippedDef = getChatBadgeDef(badgeProfile?.equippedBadge)
+          return (
+            <button type="button" className="portfolio-badge-entry" onClick={openBadges}>
+              <span className="portfolio-badge-left">
+                <strong>뱃지 도감</strong>
+                <span className="portfolio-badge-count tabular">
+                  {equippedDef ? `${equippedDef.label} · ` : ''}보유 {unlockedCount}/{CHAT_BADGES.length}
+                </span>
+              </span>
+              <span className="reward">꾸미기 ›</span>
+            </button>
+          )
+        })()}
       </section>
       {!hidden && <>
         <ProfitHistory days={days} live={isServerMode} today={date}/>

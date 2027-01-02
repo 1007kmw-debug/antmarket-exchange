@@ -45,7 +45,9 @@ import {
   claimServerMission,
   closeOrder,
   connectMarketSocket,
+  equipChatBadge,
   fetchBlocks,
+  fetchChatBadges,
   fetchEmergencyRescueStatus,
   fetchMe,
   fetchMissions,
@@ -56,10 +58,13 @@ import {
   reportMessage,
   requestEmergencyRescue,
   syncTraderScore,
+  toggleChatLike,
   unblockUser,
   updatePositionTpSl,
   updateProfile,
   type Account,
+  type BadgeId,
+  type BadgeProfile,
   type ChatMessageDto,
   type EmergencyRescueStatus,
   type MarketSocketClient,
@@ -72,6 +77,12 @@ import {
   type WalletDto,
   type WsErrorPayload
 } from './api'
+import {
+  applyChatLikeToMap,
+  getAttachablePositionSummary,
+  getChatBadgeDef,
+  toggleOptimisticChatLike
+} from './chatFeed'
 import {
   appendUniqueChat,
   applyMarketSnapshot,
@@ -154,6 +165,7 @@ const SwitcherSheet = lazy(() => import('./sheets/SwitcherSheet').then(m => ({ d
 const MissionSheet = lazy(() => import('./sheets/MissionSheet').then(m => ({ default: m.MissionSheet })))
 const ChatActionSheet = lazy(() => import('./sheets/ChatActionSheet').then(m => ({ default: m.ChatActionSheet })))
 const BlockListSheet = lazy(() => import('./sheets/BlockListSheet').then(m => ({ default: m.BlockListSheet })))
+const BadgeGallerySheet = lazy(() => import('./sheets/BadgeGallerySheet').then(m => ({ default: m.BadgeGallerySheet })))
 const LiquidationDetailSheet = lazy(() => import('./sheets/LiquidationDetailSheet').then(m => ({ default: m.LiquidationDetailSheet })))
 const PortfolioTab = lazy(() => import('./views/PortfolioTab').then(m => ({ default: m.PortfolioTab })))
 const RankingTab = lazy(() => import('./views/RankingTab').then(m => ({ default: m.RankingTab })))
@@ -355,7 +367,7 @@ export function App() {
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all')
   const [sort, setSort] = useState<SortMode>('all')
   const [guide, setGuide] = useState<'menu' | 'start' | null>(null)
-  const [panel, setPanel] = useState<'account' | 'duel' | null>(null)
+  const [panel, setPanel] = useState<'account' | 'duel' | 'badges' | null>(null)
   const dailyPnl = useRef(new Map<string, number>())
   const [selectedCoinId, setSelectedCoinId] = useState<string | null>(null)
   const [timeframeSec, setTimeframeSec] = useState<TimeframeSec>(CANDLE_SEC)
@@ -424,6 +436,9 @@ export function App() {
   const [blockListOpen, setBlockListOpen] = useState(false)
   const [blocksLoading, setBlocksLoading] = useState(false)
   const [unblockBusyId, setUnblockBusyId] = useState<string | null>(null)
+  const [badgeProfile, setBadgeProfile] = useState<BadgeProfile>({ unlockedBadges: [], equippedBadge: null })
+  const [badgeBusy, setBadgeBusy] = useState(false)
+  const likeBusyRef = useRef<Set<string>>(new Set())
   const lastLocalChatAtRef = useRef(0)
   const handlersRef = useRef<{
     processSimEvents: (events: SimEvent[], nowMs: number) => void
@@ -442,6 +457,14 @@ export function App() {
     applyServerPortfolio: () => false,
     handleServerFeedback: () => {}
   })
+
+  const refreshChatBadges = useCallback(async () => {
+    if (!hasConnectedServerRef.current) return
+    try {
+      const next = await fetchChatBadges()
+      setBadgeProfile(next)
+    } catch {}
+  }, [])
 
   const refreshMissions = useCallback(async (changed = false) => {
     if (!hasConnectedServerRef.current) return
@@ -979,6 +1002,7 @@ export function App() {
             fetchedPortfolioEpochRef.current = -1
             if (err instanceof ApiError && err.status === 401) void recoverAfter401()
           })
+        void refreshChatBadges()
       }
 
       const client = connectMarketSocket({
@@ -1162,6 +1186,8 @@ export function App() {
               ...prev,
               [msg.payload.coinId]: appendUniqueChat(prev[msg.payload.coinId] ?? [], msg.payload, 50)
             }))
+          } else if (msg.type === 'chat.like') {
+            setRoomChatsByCoin(prev => applyChatLikeToMap(prev, msg.payload))
           } else if (msg.type === 'error') {
             showToast(wsErrorMessage(msg.payload))
           }
@@ -1203,6 +1229,7 @@ export function App() {
         setServerPositions([])
         setServerRecentTrades([])
         setEmergencyRescue(null)
+        setBadgeProfile({ unlockedBadges: [], equippedBadge: null })
         startAccountSession(session)
       } catch {
         if (!cancelled && !hasConnectedServerRef.current) syncMissionDay()
@@ -1981,7 +2008,12 @@ export function App() {
     setRescueTaps(rescueTapsRef.current)
   }
 
-  const handleSendFreeChat = (coinId: string, rawText: string, side: TradeSide | undefined): boolean => {
+  const handleSendFreeChat = (
+    coinId: string,
+    rawText: string,
+    side: TradeSide | undefined,
+    attachPosition = false
+  ): boolean => {
     const trimmed = rawText.trim()
     if (!trimmed) {
       showToast('메시지를 입력해 주세요.')
@@ -1994,7 +2026,7 @@ export function App() {
     const safeSide = isPlayerChatSide(side) ? side : undefined
     const client = socketRef.current
     if (wsConnectedRef.current && client && client.readyState() === WebSocket.OPEN) {
-      const sent = client.sendChat(coinId, trimmed, safeSide)
+      const sent = client.sendChat(coinId, trimmed, safeSide, undefined, attachPosition)
       if (!sent) {
         showToast('연결 상태를 확인한 뒤 다시 시도해 주세요.')
         return false
@@ -2011,13 +2043,33 @@ export function App() {
       return false
     }
     lastLocalChatAtRef.current = nowMs
+    const room = m.rooms[coinId]
+    const coinDef = COIN_BY_ID[coinId]
+    const localCard = attachPosition && room && coinDef
+      ? getAttachablePositionSummary({
+          coinId,
+          season: room.roundNum,
+          basePrice: coinDef.basePrice,
+          livePrice: getRoomQuotePrice(room, coinDef.basePrice),
+          openPos: m.player.positions[coinId],
+          isServerMode: false,
+          serverRecentTrades: [],
+          localTradeLog: m.player.tradeLog,
+          nowMs
+        })
+      : null
     const localMsg: ChatMessageDto = {
       id: `local-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
       coinId,
-      season: m.rooms[coinId]?.roundNum ?? 1,
+      season: room?.roundNum ?? 1,
       senderId: myPublicIdRef.current || 'local-self',
       senderNickname: m.player.nickname,
       senderSide: safeSide,
+      badgeId: badgeProfile.equippedBadge,
+      holdingSide: safeSide ?? null,
+      positionCard: localCard,
+      likeCount: 0,
+      liked: false,
       text: trimmed,
       createdAt: nowMs
     }
@@ -2028,6 +2080,70 @@ export function App() {
     audioRef.current.unlock()
     audioRef.current.shill(false)
     return true
+  }
+
+  const handleToggleChatLike = (coinId: string, messageId: string) => {
+    if (likeBusyRef.current.has(messageId)) return
+    let snapshot: ChatMessageDto | null = null
+    setRoomChatsByCoin(prev => {
+      const list = prev[coinId]
+      if (!list) return prev
+      const res = toggleOptimisticChatLike(list, messageId)
+      snapshot = res.previous
+      if (res.next === list) return prev
+      return { ...prev, [coinId]: res.next }
+    })
+    if (!hasConnectedServerRef.current || !snapshot) return
+    const fallback = snapshot as ChatMessageDto
+    likeBusyRef.current.add(messageId)
+    void toggleChatLike(messageId)
+      .then(res => {
+        setRoomChatsByCoin(prev => applyChatLikeToMap(prev, res))
+      })
+      .catch(err => {
+        setRoomChatsByCoin(prev => {
+          const list = prev[coinId]
+          if (!list) return prev
+          const idx = list.findIndex(item => item.id === messageId)
+          if (idx < 0) return prev
+          const next = list.slice()
+          next[idx] = { ...next[idx], likeCount: fallback.likeCount ?? 0, liked: fallback.liked ?? false }
+          return { ...prev, [coinId]: next }
+        })
+        showToast(err instanceof ApiError ? err.message : '공감 처리에 실패했어요.')
+      })
+      .finally(() => {
+        likeBusyRef.current.delete(messageId)
+      })
+  }
+
+  const openBadges = () => {
+    if (hasConnectedServerRef.current) void refreshChatBadges()
+    setPanel('badges')
+  }
+
+  const handleEquipBadge = async (badgeId: BadgeId | null) => {
+    if (!hasConnectedServerRef.current) {
+      setBadgeProfile(prev => {
+        if (badgeId !== null && !prev.unlockedBadges.includes(badgeId)) return prev
+        return { ...prev, equippedBadge: badgeId }
+      })
+      showToast('실시간 서버 연결 시 뱃지 장착이 계정에 저장돼요.')
+      setPanel(null)
+      return
+    }
+    setBadgeBusy(true)
+    try {
+      const next = await equipChatBadge(badgeId)
+      setBadgeProfile(next)
+      const label = getChatBadgeDef(next.equippedBadge)?.label
+      showToast(label ? `${label} 뱃지를 장착했어요.` : '뱃지 장착을 해제했어요.')
+      setPanel(null)
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : '뱃지 장착에 실패했어요.')
+    } finally {
+      setBadgeBusy(false)
+    }
   }
 
   const handleOpenBlockList = () => {
@@ -2198,6 +2314,19 @@ export function App() {
   const isSelectedDelisted = !!selectedRoom && selectedRoom.status === 'delisted'
   const displayedPrice = selectedRoom && wsMode === 'live'
     ? playback.sample(selectedRoom, performance.now())?.price : undefined
+  const talkAttachCandidate = selectedCoin && selectedRoom && roomTab === 'talk'
+    ? getAttachablePositionSummary({
+        coinId: selectedCoin.id,
+        season: selectedRoom.roundNum,
+        basePrice: selectedCoin.basePrice,
+        livePrice: displayedPrice ?? getRoomQuotePrice(selectedRoom, selectedCoin.basePrice),
+        openPos: selectedPos,
+        isServerMode,
+        serverRecentTrades,
+        localTradeLog: m.player.tradeLog,
+        nowMs: Date.now() + serverOffsetMs
+      })
+    : null
 
   const closeGuide = () => {
     setGuide(null)
@@ -2719,7 +2848,11 @@ export function App() {
                 blockedCount={blockedIds.size}
                 nowSec={m.nowSec}
                 serverOffsetMs={serverOffsetMs}
+                attachCandidate={talkAttachCandidate}
+                equippedBadge={badgeProfile.equippedBadge}
                 onSendChat={handleSendFreeChat}
+                onToggleLike={handleToggleChatLike}
+                onOpenBadgeSheet={openBadges}
                 onOpenChatAction={msg => setChatActionTarget(msg)}
                 onOpenBlockList={handleOpenBlockList}
                 nickname={m.player.nickname}
@@ -2849,6 +2982,8 @@ export function App() {
               openAccount={() => setPanel('account')}
               canRescue={isBankruptNow}
               onOpenRescue={openRescueModal}
+              badgeProfile={badgeProfile}
+              openBadges={openBadges}
               links={leagueLinks}
             />
           )}
@@ -2856,6 +2991,7 @@ export function App() {
           {tab === 'ranking' && <RankingTab league={league} openDuel={openDuel}/>}
           {tab === 'more' && <>
             <MoreTab state={missionState} openMissions={openMissions} settings={() => setSettingsOpen(true)}
+              badgeProfile={badgeProfile} openBadges={openBadges}
               guide={() => setGuide('menu')} notice={m.activeEvent
                 ? m.activeEvent.title + ' · ' + m.activeEvent.effectLabel
                 : '일일 미션은 한국 시간 자정에 바뀌어요. 그 전에 보상을 챙겨 주세요.'}>
@@ -2883,6 +3019,18 @@ export function App() {
 
       </Suspense>
       {panel === 'duel' && <DuelSheet league={league} close={() => setPanel(null)} ranks={() => openRank(2)}/>}
+      {panel === 'badges' && (
+        <Suspense fallback={null}>
+          <BadgeGallerySheet
+            profile={badgeProfile}
+            nickname={m.player.nickname}
+            busy={badgeBusy}
+            isServerMode={isServerMode}
+            onEquip={handleEquipBadge}
+            onClose={() => setPanel(null)}
+          />
+        </Suspense>
+      )}
       {guide && <Suspense fallback={<div role="status" className="order-sheet-backdrop" onClick={closeGuide}>가이드 준비 중…</div>}>
         <GuideTour direct={guide === 'start'} navigate={visitGuidePage} close={closeGuide}
           finish={() => { closeGuide(); showToast('가이드를 마쳤어요.') }}/>
