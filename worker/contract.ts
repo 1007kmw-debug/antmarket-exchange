@@ -1,5 +1,6 @@
 import type { CopyMode } from '../src/copy.ts'
 import type { MissionId } from '../src/missions.ts'
+import type { PeakEventState } from './peakEvents.ts'
 
 export type Health = { ok: true; copyMode: CopyMode; serverTime: number }
 export type PublicUser = { publicId: string; nickname: string }
@@ -285,6 +286,7 @@ export type SessionReadyPayload = {
 }
 
 export type MarketSnapshotPayload = {
+  peakEvent: PeakEventState
   coins: PublicCoinSummaryDto[]
   graveyard: PublicGraveyardItemDto[]
   archivedCount?: number
@@ -309,6 +311,7 @@ export type RoomSnapshotPayload = {
 }
 
 export type MarketTickPayload = {
+  peakEvent: PeakEventState
   coins: PublicCoinSummaryDto[]
   activeEvent: PublicGlobalEventDto | null
   hanRiverQueue: number

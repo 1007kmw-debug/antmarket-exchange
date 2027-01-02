@@ -76,6 +76,7 @@ import {
   appendUniqueChat,
   applyMarketSnapshot,
   applyMarketTick,
+  marketPeakEvent,
   applyRoomDelisted,
   applyRoomRelisted,
   applyRoomSnapshot,
@@ -2798,6 +2799,7 @@ export function App() {
         <div key={tab} className={`scroll-area lobby lobby-${tab}`}>
           {tab === 'home' && <>
             <HomeTab guide={() => setGuide('start')} state={missionState} openMissions={openMissions} equity={equity}
+              peak={marketPeakEvent(m, league.now)} now={league.now}
               count={m.activeCoins.length} holdings={marketBalance.openPositionCount}
               openAssets={() => setTab('portfolio')} trade={trade} claim={handleClaimMission}
               busy={claimingMissionId} error={isServerMode ? missionError : null}

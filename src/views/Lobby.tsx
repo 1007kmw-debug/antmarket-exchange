@@ -3,13 +3,37 @@ import { GuideNavIcon, MissionIcon, SettingsIcon, WaveBoltIcon } from '../Icons'
 import { formatBean, formatCompactBean } from '../currency'
 import type { MissionView } from '../missionSync'
 import type { MissionId } from '../missions'
+import type { PeakEventState } from '../api'
 
 type Missions = {
   state: MissionView | null
   openMissions: () => void
 }
 
-export function HomeTab({ guide, state, openMissions, equity, count, holdings, openAssets, trade, claim, busy, error, canRescue, onOpenRescue }: Missions & {
+function PeakStrip({ peak, now, trade }: { peak: PeakEventState; now: number; trade: () => void }) {
+  const { active, next } = peak
+  const event = active ?? next
+  const seconds = Math.max(0, Math.ceil(((active?.endsAtMs ?? next.startsAtMs) - now) / 1000))
+  const parts = [Math.floor(seconds / 60) % 60, seconds % 60]
+  if (!active) parts.unshift(Math.floor(seconds / 3600))
+  const clock = parts.map(n => String(n).padStart(2, '0')).join(':')
+  const content = <>
+    <span className="peak-label">
+      {active ? <i aria-hidden="true"/> : <WaveBoltIcon size={15}/>}
+      {active ? 'LIVE' : '다음 빅 이벤트'} ·
+    </span>
+    <span className="peak-title">{event.timeLabel} {event.title}</span>
+    <strong>{clock}</strong>
+  </>
+  return active
+    ? <button type="button" className="peak-strip is-live" onClick={() => trade()}
+        aria-label={`LIVE · ${active.timeLabel} ${active.title} · ${active.subtitle} · ${clock} 남음 · 거래로 이동`}>{content}</button>
+    : <div className="peak-strip">{content}</div>
+}
+
+export function HomeTab({ guide, state, openMissions, equity, count, holdings, openAssets, trade, claim, busy, error, canRescue, onOpenRescue, peak, now }: Missions & {
+  peak: PeakEventState
+  now: number
   guide: () => void
   equity: number
   count: number
@@ -48,6 +72,7 @@ export function HomeTab({ guide, state, openMissions, equity, count, holdings, o
         </button>
       )}
     </section>
+    <PeakStrip peak={peak} now={now} trade={trade}/>
     <section data-tour-id="quests" className="section-card quest-card">
       <button data-tour-demo className="pair quest-head" onClick={openMissions}>
         <span className="quest-head-left">

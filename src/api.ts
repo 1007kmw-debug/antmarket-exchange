@@ -13,6 +13,7 @@ import {
 import { COPY } from './copy.ts'
 import type { MissionId } from './missions.ts'
 export type { MissionId } from './missions.ts'
+export type { PeakEventState } from '../worker/peakEvents.ts'
 import type {
   EmergencyRescueResponse, EmergencyRescueStatus,
   MissionsResponse, MissionClaimResponse,

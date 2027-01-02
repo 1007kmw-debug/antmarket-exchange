@@ -18,6 +18,7 @@ import {
 import { crossesLiquidation, isLeverage, type Leverage } from './leverage.ts'
 import { formatBean, formatPriceBean } from './currency.ts'
 import { setMarketDailyOpen } from './dailyOpen.ts'
+import { getPeakEventState, type PeakEventState } from '../worker/peakEvents.ts'
 import type {
   ChatMessageDto,
   MarketSnapshotPayload,
@@ -40,6 +41,17 @@ const MAX_FEED = 36
 const MAX_LIQUIDATIONS = 24
 const MAX_GRAVEYARD = 30
 const MAX_NOTIFICATIONS = 24
+
+// Keep wall-clock events separate from the simulator's pausable clock.
+const peakEvents = new WeakMap<MarketState, PeakEventState>()
+export function marketPeakEvent(market: MarketState, now: number) {
+  const state = peakEvents.get(market)
+  // A start or end can fall between successive WebSocket updates.
+  if (!state || now >= state.next.startsAtMs || (state.active && now >= state.active.endsAtMs)) {
+    return getPeakEventState(now)
+  }
+  return state
+}
 const MAX_TRADE_LOG = 25
 
 let syncSeq = 0
@@ -442,6 +454,7 @@ export function applyMarketSnapshot(
   payload: MarketSnapshotPayload,
   serverTimeMs: number
 ): void {
+  peakEvents.set(market, payload.peakEvent)
   const nextCoins: CoinDef[] = payload.coins.map(toCoinDef)
   const nextIds = new Set(nextCoins.map(c => c.id))
   for (const id of Object.keys(market.rooms)) {
@@ -651,6 +664,7 @@ export function applyMarketTick(
   serverTimeMs: number,
   options?: MarketSyncOptions
 ): SimEvent[] {
+  peakEvents.set(market, payload.peakEvent)
   const nextCoins = payload.coins.map(toCoinDef)
   const nextIds = new Set(nextCoins.map(c => c.id))
   for (const id of Object.keys(market.rooms)) {

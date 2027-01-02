@@ -1,6 +1,7 @@
 import { authorizedReset, League, leagueRoutes, resetPath, type LeagueState } from './league.ts'
 import { COIN_BY_ID } from '../src/coins.ts'
 import { observerTalk } from './botTalk.ts'
+import { getPeakEventState } from './peakEvents.ts'
 import { COPY, type CopyMode } from '../src/copy.ts'
 import { getRoomLivePrice } from '../src/chartUtils.ts'
 import { calcRefChangePct, kst09SessionDay, type DailyOpenSnapshot } from '../src/dailyOpen.ts'
@@ -443,6 +444,7 @@ export function serializeMarketSnapshot(
     graveyard: market.graveyard.map(g => serializeGraveyardItem(g, market.nowSec, serverTimeMs)),
     upcoming: serializeUpcoming(market, serverTimeMs),
     activeEvent: serializeGlobalEvent(market.activeEvent, market.nowSec, serverTimeMs),
+    peakEvent: getPeakEventState(serverTimeMs),
     hanRiverQueue: market.hanRiverQueue
   }
 }
@@ -909,6 +911,7 @@ export class MarketHub {
     }
 
     const tickStart = this.market.nowSec
+    const peakEvent = getPeakEventState(serverTime)
     for (let step = 0; step < HUB_SUBSTEPS_PER_TICK; step++) {
       const before = this.market.activeCoins.map(c => {
         const r = this.market.rooms[c.id]
@@ -922,7 +925,7 @@ export class MarketHub {
       stepMarket(this.market, HUB_STEP_DT_SEC, this.random, room => {
         const ratio = !room.activeWave && room.phaseElapsed >= room.nextWaveSec
           ? this.trading.pools(room, pending).shortRatio : undefined
-        return this.dynamics.step(room, this.market.nowSec, ratio)
+        return this.dynamics.step(room, this.market.nowSec, ratio, peakEvent.active)
       })
       this.trading.evaluate(pending)
 
@@ -1057,6 +1060,7 @@ export class MarketHub {
       const subId = att?.subscribedCoinId ?? null
       const payload: MarketTickPayload = {
         coins: coinSummaries,
+        peakEvent,
         activeEvent,
         hanRiverQueue: this.market.hanRiverQueue
       }

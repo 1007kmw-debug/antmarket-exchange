@@ -3,12 +3,121 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createMarket, stepMarket } from '../src/engine.ts'
 import { COIN_BY_ID } from '../src/coins.ts'
-import { applyMarketTick, applyRoomSnapshot } from '../src/marketSync.ts'
+import { applyMarketSnapshot, applyMarketTick, applyRoomSnapshot, marketPeakEvent } from '../src/marketSync.ts'
+import { getPeakEventState, applyPeakEvent } from '../worker/peakEvents.ts'
 import { MarketDynamics, defaults, levels, technicalDrift } from '../worker/marketDynamics.ts'
 import { createFixture } from './hubFixture.mjs'
 
 const base = COIN_BY_ID.mon.basePrice
 const makeMarket = () => createMarket('test', () => 0.5)
+
+const kst = time => Date.parse('2027-12-31T' + time + ':00+09:00')
+for (const [id, start, end, next] of [
+  ['bell', '09:00', '09:02', '12:30'],
+  ['earnings', '12:30', '12:32', '18:30'],
+  ['whale', '18:30', '18:32', '22:30'],
+  ['fomc', '22:30', '22:33', '09:00']
+]) {
+  test('KST peak boundaries and next start for ' + id, () => {
+    const before = getPeakEventState(kst(start) - 1)
+    assert.equal(before.active, null)
+    assert.equal(before.next.id, id)
+    assert.equal(before.next.remainingMs, 1)
+    const at = getPeakEventState(kst(start))
+    assert.equal(at.active.id, id)
+    assert.equal(at.active.timeLabel, start)
+    assert.equal(at.active.endsAtMs, kst(end))
+    assert.equal(at.active.remainingMs, kst(end) - kst(start))
+    assert.equal(at.next.timeLabel, next)
+    assert.equal(at.next.startsAtMs, kst(next) + (id === 'fomc' ? 86400000 : 0))
+    assert.equal(getPeakEventState(kst(end) - 1).active.remainingMs, 1)
+    const after = getPeakEventState(kst(end))
+    assert.equal(after.active, null)
+    assert.equal(after.next.remainingMs, at.next.startsAtMs - kst(end))
+    if (id === 'fomc') {
+      assert.deepEqual(getPeakEventState(Date.parse('2028-01-01T00:00:00+09:00')).next,
+        { ...after.next, remainingMs: 9 * 3600000 })
+    }
+  })
+}
+
+test('date selects both signs and all earnings sectors, with stable choices throughout each event', () => {
+  const themes = new Set()
+  for (const label of ['12:30', '22:30']) {
+    const directions = new Set()
+    for (let i = 0; i < 32; i++) {
+      const start = kst(label) + i * 86400000
+      const event = getPeakEventState(start).active
+      const later = getPeakEventState(start + 50000).active
+      assert.deepEqual(event, { ...later, remainingMs: later.remainingMs + 50000 })
+      directions.add(event.direction)
+      if (label === '12:30') {
+        assert.equal(event.sectors.length, 1)
+        themes.add(event.sectors[0])
+      }
+      const coin = Object.values(COIN_BY_ID).find(c => event.sectors.includes(c.theme))
+      const input = { volMult: 1.45 }
+      applyPeakEvent(input, coin, event)
+      assert.equal(input.volMult, 1.6)
+      assert.equal(Math.sign(input.extraDrift), event.direction === 'up' ? 1 : -1)
+    }
+    assert.deepEqual(directions, new Set(['up', 'down']))
+  }
+  assert.equal(themes.size, 4)
+})
+
+test('peak scope, risk override, opening waves, end fade and isolated OFF switch', () => {
+  const m = createMarket('test', () => .5, 'ultra-only')
+  const d = new MarketDynamics()
+  const off = new MarketDynamics({ peakEvents: false })
+  const bell = getPeakEventState(kst('09:00')).active
+  const whale = getPeakEventState(kst('18:30')).active
+  const fomc = getPeakEventState(kst('22:30')).active
+  for (const coin of m.activeCoins) {
+    const room = m.rooms[coin.id]
+    const baseline = off.step(room, 0)
+    assert.deepEqual(off.step(room, 0, undefined, bell), baseline)
+    for (const [event, matched] of [
+      [bell, ['semi', 'platform'].includes(coin.theme)],
+      [whale, coin.risk === 'high' || coin.theme === 'crypto'],
+      [fomc, true]
+    ]) {
+      const input = d.step(room, 0, undefined, event)
+      if (!matched) assert.deepEqual(input, baseline)
+      else {
+        assert.ok(input.volMult > 1 && input.volMult <= 1.6)
+        assert.ok(input.extraDrift)
+      }
+    }
+  }
+  const value = (event, remainingMs, id = 'mon') => d.step(m.rooms[id], 0, undefined, { ...event, remainingMs })
+  assert.ok(value(bell, 101000).extraDrift < 0)
+  assert.ok(value(whale, 104000, 'mars').extraDrift < 0)
+  assert.ok(Math.abs(value(fomc, 30000, 'iceday').extraDrift) > Math.abs(value(fomc, 30000).extraDrift))
+  assert.ok(Math.abs(value(fomc, 15000).extraDrift) < Math.abs(value(fomc, 30000).extraDrift))
+  assert.ok(value(fomc, 1).volMult < 1.000001)
+  assert.deepEqual(value(fomc, 0), d.step(m.rooms.mon, 0))
+})
+
+test('hub snapshot, live tick and client countdown share the server clock at the opening bell', async t => {
+  const fx = createFixture(t)
+  const user = await fx.createGuest('테스터')
+  fx.advanceTime(kst('09:00') - fx.getNow() - 2000)
+  const conn = await fx.connectWs(user)
+  const snap = conn.sent.find(msg => msg.type === 'market.snapshot')
+  const m = makeMarket()
+  applyMarketSnapshot(m, snap.payload, snap.serverTime)
+  assert.equal(snap.payload.peakEvent.next.remainingMs, 2000)
+  assert.equal(marketPeakEvent(m, snap.serverTime).active, null)
+  assert.equal(marketPeakEvent(m, snap.serverTime + 2000).active.id, 'bell')
+  fx.advanceTime(2000)
+  await fx.hub.alarm()
+  const tick = conn.sent.find(msg => msg.type === 'market.tick')
+  assert.deepEqual(tick.payload.peakEvent, getPeakEventState(fx.getNow()))
+  applyMarketTick(m, tick.payload, tick.serverTime, { serverAuthoritative: true })
+  assert.equal(marketPeakEvent(m, tick.serverTime), tick.payload.peakEvent)
+  assert.equal(marketPeakEvent(m, kst('09:02')).active, null)
+})
 
 test('unchanged 675f120 reference path and RNG sequence with omitted and disabled dynamics', () => {
   for (const off of [false, true]) {

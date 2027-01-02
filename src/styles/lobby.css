@@ -35,6 +35,42 @@
   box-shadow: 0 3px 10px #10182405;
 }
 .lobby .section-card { padding: 19px; }
+.peak-strip {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  margin-bottom: 12px;
+  padding: 0 12px;
+  border: 1px solid var(--brand-gold-border);
+  border-radius: 14px;
+  background: linear-gradient(105deg, var(--brand-gold-soft), transparent 75%), var(--card);
+  color: var(--text);
+  font-size: clamp(11px, 3.1vw, 13px);
+  font-weight: 600;
+  letter-spacing: -.035em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.peak-label { display: flex; align-items: center; gap: 4px; color: var(--accent); font-weight: 800; }
+.peak-title { overflow: hidden; text-overflow: ellipsis; }
+.peak-strip strong { margin-left: auto; color: var(--accent); letter-spacing: 0; font-weight: 800; }
+.peak-strip.is-live { background: linear-gradient(100deg, var(--up-soft), var(--brand-gold-soft)), var(--card); }
+.peak-strip.is-live:active { transform: scale(.99); }
+.peak-strip.is-live .peak-label { color: var(--up-text); }
+.peak-label i { width: 7px; height: 7px; margin-right: 3px; background: currentColor; border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .peak-label i { animation: peak-pulse 1.8s ease-out infinite; }
+}
+@keyframes peak-pulse {
+  from { box-shadow: 0 0 0 0 var(--up-soft); }
+  to { box-shadow: 0 0 0 7px transparent; }
+}
+@media (max-width: 360px) {
+  .peak-strip { padding: 0 8px; gap: 3px; }
+  .peak-label { gap: 2px; }
+}
 .lobby .section-card h3, .pair > strong {
   color: var(--text);
   font-size: 16px;
