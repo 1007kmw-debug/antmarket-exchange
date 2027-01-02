@@ -79,9 +79,9 @@ import {
 } from './api'
 import {
   applyChatLikeToMap,
+  executeChatLikeToggle,
   getAttachablePositionSummary,
-  getChatBadgeDef,
-  toggleOptimisticChatLike
+  getChatBadgeDef
 } from './chatFeed'
 import {
   appendUniqueChat,
@@ -427,6 +427,8 @@ export function App() {
   const serverOffsetMsRef = useRef(0)
   const [serverOffsetMs, setServerOffsetMs] = useState(0)
   const [roomChatsByCoin, setRoomChatsByCoin] = useState<Record<string, ChatMessageDto[]>>({})
+  const roomChatsByCoinRef = useRef<Record<string, ChatMessageDto[]>>(roomChatsByCoin)
+  roomChatsByCoinRef.current = roomChatsByCoin
   const [blockedUsers, setBlockedUsers] = useState<PublicUser[]>([])
   const [blockedIds, setBlockedIds] = useState<Set<string>>(() => new Set())
   const blockedIdsRef = useRef<Set<string>>(new Set())
@@ -2083,38 +2085,18 @@ export function App() {
   }
 
   const handleToggleChatLike = (coinId: string, messageId: string) => {
-    if (likeBusyRef.current.has(messageId)) return
-    let snapshot: ChatMessageDto | null = null
-    setRoomChatsByCoin(prev => {
-      const list = prev[coinId]
-      if (!list) return prev
-      const res = toggleOptimisticChatLike(list, messageId)
-      snapshot = res.previous
-      if (res.next === list) return prev
-      return { ...prev, [coinId]: res.next }
-    })
-    if (!hasConnectedServerRef.current || !snapshot) return
-    const fallback = snapshot as ChatMessageDto
-    likeBusyRef.current.add(messageId)
-    void toggleChatLike(messageId)
-      .then(res => {
-        setRoomChatsByCoin(prev => applyChatLikeToMap(prev, res))
-      })
-      .catch(err => {
-        setRoomChatsByCoin(prev => {
-          const list = prev[coinId]
-          if (!list) return prev
-          const idx = list.findIndex(item => item.id === messageId)
-          if (idx < 0) return prev
-          const next = list.slice()
-          next[idx] = { ...next[idx], likeCount: fallback.likeCount ?? 0, liked: fallback.liked ?? false }
-          return { ...prev, [coinId]: next }
-        })
+    void executeChatLikeToggle({
+      coinId,
+      messageId,
+      isLive: hasConnectedServerRef.current,
+      busyIds: likeBusyRef.current,
+      getCurrentChats: () => roomChatsByCoinRef.current,
+      setChats: setRoomChatsByCoin,
+      sendLike: toggleChatLike,
+      onError: err => {
         showToast(err instanceof ApiError ? err.message : '공감 처리에 실패했어요.')
-      })
-      .finally(() => {
-        likeBusyRef.current.delete(messageId)
-      })
+      }
+    })
   }
 
   const openBadges = () => {

@@ -5,6 +5,7 @@ import {
   BADGE_VISUAL_BY_ID,
   applyChatLikeToMap,
   applyChatLikeUpdate,
+  executeChatLikeToggle,
   formatAttachChipSummary,
   formatFeedPostTime,
   formatPositionCardCoinName,
@@ -192,4 +193,78 @@ test('getAttachablePositionSummary matches open position, closed receipt rules, 
   })
   assert.equal(offline.status, 'closed')
   assert.equal(offline.returnPct, 20)
+})
+
+test('executeChatLikeToggle fires sendLike even when setChats defers updaters (React 19 batching) and rolls back on error', async () => {
+  let state = { mon: [msg({ id: 'm1', likeCount: 2, liked: false })] }
+  const queued = []
+  const flush = () => {
+    while (queued.length) {
+      const fn = queued.shift()
+      state = fn(state)
+    }
+  }
+  const setChats = updater => { queued.push(updater) }
+  const busyIds = new Set()
+  const calls = []
+  const errors = []
+
+  const ok = await executeChatLikeToggle({
+    coinId: 'mon',
+    messageId: 'm1',
+    isLive: true,
+    busyIds,
+    getCurrentChats: () => state,
+    setChats,
+    sendLike: async id => {
+      calls.push(id)
+      return { coinId: 'mon', messageId: id, likeCount: 4, liked: true }
+    },
+    onError: err => errors.push(err)
+  })
+  assert.equal(ok, true)
+  assert.deepEqual(calls, ['m1'])
+  assert.equal(busyIds.size, 0)
+  assert.equal(errors.length, 0)
+  flush()
+  assert.equal(state.mon[0].likeCount, 4)
+  assert.equal(state.mon[0].liked, true)
+
+  // Rejection rolls back cleanly to pre-click values and clears busyIds.
+  const failed = await executeChatLikeToggle({
+    coinId: 'mon',
+    messageId: 'm1',
+    isLive: true,
+    busyIds,
+    getCurrentChats: () => state,
+    setChats,
+    sendLike: async () => { throw new Error('network down') },
+    onError: err => errors.push(err)
+  })
+  assert.equal(failed, false)
+  assert.equal(busyIds.size, 0)
+  assert.equal(errors.length, 1)
+  flush()
+  assert.equal(state.mon[0].likeCount, 4)
+  assert.equal(state.mon[0].liked, true)
+
+  // Offline / local messages update optimistically without calling sendLike.
+  state = { mon: [msg({ id: 'local-1', likeCount: 0, liked: false })] }
+  calls.length = 0
+  await executeChatLikeToggle({
+    coinId: 'mon',
+    messageId: 'local-1',
+    isLive: true,
+    busyIds,
+    getCurrentChats: () => state,
+    setChats,
+    sendLike: async id => {
+      calls.push(id)
+      return { coinId: 'mon', messageId: id, likeCount: 1, liked: true }
+    }
+  })
+  assert.deepEqual(calls, [])
+  flush()
+  assert.equal(state.mon[0].likeCount, 1)
+  assert.equal(state.mon[0].liked, true)
 })

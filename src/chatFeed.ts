@@ -150,6 +150,61 @@ export function toggleOptimisticChatLike(
   return { next: copy, previous: prev }
 }
 
+export function revertChatLike(
+  byCoin: Record<string, ChatMessageDto[]>,
+  coinId: string,
+  messageId: string,
+  previous: Pick<ChatMessageDto, 'likeCount' | 'liked'>
+): Record<string, ChatMessageDto[]> {
+  const list = byCoin[coinId]
+  if (!list) return byCoin
+  const idx = list.findIndex(item => item.id === messageId)
+  if (idx < 0) return byCoin
+  const next = list.slice()
+  next[idx] = { ...next[idx], likeCount: previous.likeCount ?? 0, liked: previous.liked ?? false }
+  return { ...byCoin, [coinId]: next }
+}
+
+export async function executeChatLikeToggle(params: {
+  coinId: string
+  messageId: string
+  isLive: boolean
+  busyIds: Set<string>
+  getCurrentChats: () => Record<string, ChatMessageDto[]>
+  setChats: (updater: (prev: Record<string, ChatMessageDto[]>) => Record<string, ChatMessageDto[]>) => void
+  sendLike: (messageId: string) => Promise<ChatLike>
+  onError?: (err: unknown) => void
+}): Promise<boolean> {
+  const { coinId, messageId, isLive, busyIds, getCurrentChats, setChats, sendLike, onError } = params
+  if (busyIds.has(messageId)) return false
+  const list = getCurrentChats()[coinId]
+  const current = list?.find(item => item.id === messageId)
+  if (!current) return false
+  const fallback = { likeCount: current.likeCount ?? 0, liked: current.liked ?? false }
+
+  setChats(prev => {
+    const prevList = prev[coinId]
+    if (!prevList) return prev
+    const res = toggleOptimisticChatLike(prevList, messageId)
+    return res.next === prevList ? prev : { ...prev, [coinId]: res.next }
+  })
+
+  if (!isLive || messageId.startsWith('local-')) return true
+
+  busyIds.add(messageId)
+  try {
+    const res = await sendLike(messageId)
+    setChats(prev => applyChatLikeToMap(prev, res))
+    return true
+  } catch (err) {
+    setChats(prev => revertChatLike(prev, coinId, messageId, fallback))
+    onError?.(err)
+    return false
+  } finally {
+    busyIds.delete(messageId)
+  }
+}
+
 const CLOSED_RECEIPT_TYPES = new Set<TradeReceiptDto['type']>([
   'close',
   'tp',

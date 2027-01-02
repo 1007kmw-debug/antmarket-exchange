@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { aitOrigins } from '../src/aitConfig.ts'
 import { CHAT_BADGES } from '../src/chatBadges.ts'
+import { applyChatLikeToMap } from '../src/chatFeed.ts'
 import { createFixture } from './hubFixture.mjs'
 
 async function member(fx) {
@@ -266,4 +267,64 @@ test('admin badge grant API requires ADMIN_RESET_KEY and supports unlock_all and
   assert.deepEqual(resetJson.profile, { unlockedBadges: [], equippedBadge: null })
   fx.restart()
   assert.deepEqual(await a.badges(), { unlockedBadges: [], equippedBadge: null })
+})
+
+test('real-time chat like broadcast updates device B count without toggling device B liked state and persists across reconnect', async t => {
+  const fx = createFixture(t)
+  const deviceA = await member(fx)
+  const deviceB = await member(fx)
+  const wsA = await deviceA.connect()
+  const wsB = await deviceB.connect()
+
+  await wsA.sendClient('chat.send', { coinId: 'mon', text: '실시간 공감 테스트' })
+  const sentA = wsA.drain().find(e => e.type === 'chat.message').payload
+  const sentB = wsB.drain().find(e => e.type === 'chat.message').payload
+  let stateA = { mon: [sentA] }
+  let stateB = { mon: [sentB] }
+  assert.equal(stateA.mon[0].likeCount, 0)
+  assert.equal(stateA.mon[0].liked, false)
+  assert.equal(stateB.mon[0].likeCount, 0)
+  assert.equal(stateB.mon[0].liked, false)
+
+  // Device A toggles like ON -> B receives broadcast without liked flag.
+  const likeOnRes = await deviceA.call('chat/like', { messageId: sentA.id })
+  assert.deepEqual(likeOnRes, { coinId: 'mon', messageId: sentA.id, likeCount: 1, liked: true })
+  const evA = wsA.drain().find(e => e.type === 'chat.like').payload
+  const evB = wsB.drain().find(e => e.type === 'chat.like').payload
+  assert.deepEqual(evB, { coinId: 'mon', messageId: sentA.id, likeCount: 1 })
+  assert.equal('liked' in evB, false)
+  stateA = applyChatLikeToMap(stateA, evA)
+  stateB = applyChatLikeToMap(stateB, evB)
+  assert.equal(stateA.mon[0].likeCount, 1)
+  assert.equal(stateA.mon[0].liked, true)
+  assert.equal(stateB.mon[0].likeCount, 1)
+  assert.equal(stateB.mon[0].liked, false)
+
+  // Room switch + DO restart + REST history preserve count and per-user liked state.
+  await wsB.sendClient('room.unsubscribe', { coinId: 'mon' })
+  fx.restart()
+  const wsB2 = await deviceB.connect()
+  const snapB = wsB2.drain()
+  const snapMsgB = (await deviceB.call('chat/mon')).messages.find(m => m.id === sentA.id)
+  assert.equal(snapMsgB.likeCount, 1)
+  assert.equal(snapMsgB.liked, false)
+  const snapMsgA = (await deviceA.call('chat/mon')).messages.find(m => m.id === sentA.id)
+  assert.equal(snapMsgA.likeCount, 1)
+  assert.equal(snapMsgA.liked, true)
+  void snapB
+
+  // Subscribing again delivers room.snapshot with persisted count & liked state.
+  const wsB3 = await fx.connectWs(deviceB)
+  await wsB3.sendClient('room.subscribe', { coinId: 'mon' })
+  const roomSnapB = wsB3.drain().find(e => e.type === 'room.snapshot').payload.chat.find(m => m.id === sentA.id)
+  assert.equal(roomSnapB.likeCount, 1)
+  assert.equal(roomSnapB.liked, false)
+
+  // Device A toggles like OFF -> B drops back to 0 without changing liked state.
+  const likeOffRes = await deviceA.call('chat/like', { messageId: sentA.id })
+  assert.deepEqual(likeOffRes, { coinId: 'mon', messageId: sentA.id, likeCount: 0, liked: false })
+  const offB = wsB3.drain().find(e => e.type === 'chat.like').payload
+  stateB = applyChatLikeToMap(stateB, offB)
+  assert.equal(stateB.mon[0].likeCount, 0)
+  assert.equal(stateB.mon[0].liked, false)
 })
