@@ -1,5 +1,5 @@
 import { Metric } from './Records'
-import { BeanIcon, GuideNavIcon, MissionIcon, SettingsIcon, WaveBoltIcon } from '../Icons'
+import { GuideNavIcon, MissionIcon, SettingsIcon, WaveBoltIcon } from '../Icons'
 import { formatBean, formatCompactBean } from '../currency'
 import type { MissionView } from '../missionSync'
 import type { MissionId } from '../missions'
@@ -22,8 +22,11 @@ export function HomeTab({ guide, state, openMissions, equity, count, holdings, o
   canRescue?: boolean
   onOpenRescue?: () => void
 }) {
+  const completedCount = state?.completedCount ?? 0
+  const totalCount = state?.missions.length || 4
+  const progressPct = Math.max(0, Math.min(100, Math.round((completedCount / totalCount) * 100)))
   return <>
-    <section className="section-card vault">
+    <section className="section-card vault vault-blackcard">
       <div className="pair">
         <button className="stat-label" onClick={openAssets}>기본 계좌 · 총자산 ›</button>
         <button className="tour-chip" onClick={guide}><GuideNavIcon size={14}/> 둘러보기</button>
@@ -45,22 +48,44 @@ export function HomeTab({ guide, state, openMissions, equity, count, holdings, o
         </button>
       )}
     </section>
-    <section data-tour-id="quests" className="section-card">
-      <button data-tour-demo className="pair" onClick={openMissions}>
-        <strong>일일 미션</strong><span>상세 보기 ›</span>
+    <section data-tour-id="quests" className="section-card quest-card">
+      <button data-tour-demo className="pair quest-head" onClick={openMissions}>
+        <span className="quest-head-left">
+          <strong>일일 미션</strong>
+          <span className="quest-count tabular">{state ? `${completedCount}/${totalCount}` : '–/4'} 완료</span>
+        </span>
+        <span>상세 보기 ›</span>
       </button>
-      <Metric label="매일 자정에 새로 시작해요">{state?.completedCount ?? '–'}/4 완료</Metric>
+      <div className="quest-progress-bar" aria-hidden="true">
+        <div style={{ width: `${state ? progressPct : 0}%` }} />
+      </div>
+      <small className="quest-reset-note">매일 자정에 새로 시작해요</small>
       {error && <button className="secondary-btn" onClick={openMissions}>{error} · 다시 확인</button>}
       {!state && !error && <p role="status">미션을 불러오고 있어요</p>}
-      {state?.missions.map(m => <div className="quest" key={m.id}>
-        <span className="medal"><BeanIcon size={21}/></span>
-        <div><b>{m.title}</b><small>+{formatCompactBean(m.rewardBeans)} <span className="stat-label">진행 <b>{m.progress}/{m.target}</b></span></small></div>
-        <button className={m.completed && !m.claimed ? 'amber' : ''}
-          disabled={m.claimed || (m.completed && !!busy)}
-          onClick={() => m.completed ? claim(m.id) : trade(m.id)}>
-          {m.claimed ? '완료' : busy === m.id ? '지급 중' : m.completed ? '수령' : '도전'}
-        </button>
-      </div>)}
+      {state && (
+        <div className="quest-grid">
+          {state.missions.map(m => {
+            const ready = m.completed && !m.claimed
+            return (
+              <div className={`quest-tile${ready ? ' ready' : ''}${m.claimed ? ' claimed' : ''}`} key={m.id}>
+                <div className="quest-tile-top">
+                  <span className="quest-tile-reward tabular">+{formatCompactBean(m.rewardBeans)}</span>
+                  <span className="quest-tile-prog tabular">{m.progress}/{m.target}</span>
+                </div>
+                <b className="quest-tile-title">{m.title}</b>
+                <button
+                  type="button"
+                  className={`quest-tile-btn${ready ? ' amber' : ''}`}
+                  disabled={m.claimed || (m.completed && !!busy)}
+                  onClick={() => m.completed ? claim(m.id) : trade(m.id)}
+                >
+                  {m.claimed ? '완료' : busy === m.id ? '지급 중' : ready ? '받기' : '도전'}
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      )}
     </section>
   </>
 }

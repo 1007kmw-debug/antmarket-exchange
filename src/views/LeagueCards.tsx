@@ -181,8 +181,41 @@ export function DuelSheet({ league, close, ranks }: Props & { close: () => void;
   </BottomSheet>
 }
 
-function ContestSummary({ league, rank, hidden }: Pick<Links, 'league' | 'rank'> & { hidden?: boolean }) {
+function ContestSummary({ league, rank, hidden, variant = 'list' }: Pick<Links, 'league' | 'rank'> & { hidden?: boolean; variant?: 'list' | 'tiles' }) {
   if (!league.contest) return <p>{league.message}</p>
+  if (variant === 'tiles') {
+    return (
+      <div className="contest-tracks contest-tiles">
+        {league.contest.tiers.map(track => {
+          const i = tiers.indexOf(track.tier)
+          return (
+            <button
+              data-tour-demo
+              key={track.tier}
+              type="button"
+              className={`contest-tile${track.stats ? ' joined' : ''}`}
+              onClick={() => {
+                league.changeTier(i)
+                rank(1)
+              }}
+            >
+              <div className="contest-tile-head">
+                <b>{tierLabels[i]}</b>
+                <span className="contest-tile-users tabular">{track.participants}명</span>
+              </div>
+              <div className="contest-tile-prize">
+                <small>1위 상금</small>
+                <strong className="tabular">{formatCompactBean(track.rewards[0])}</strong>
+              </div>
+              <span className={`contest-tile-foot tabular${track.stats && hidden === false ? ' ' + pnlTone(track.stats.returnRate) : ''}`}>
+                {!track.stats ? `참가 +${formatCompactBean(track.joinReward)}` : hidden === false ? rate(track.stats.returnRate) : '참가 중'}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+    )
+  }
   return <div className="contest-tracks">
     {league.contest.tiers.map(track => {
       const i = tiers.indexOf(track.tier)
@@ -247,7 +280,7 @@ export function LeagueHome({ league, rank, openDuel, market }: Links & { market:
     <section className="section-card league-open">
       <h3><TrophyNavIcon size={18}/> 열린 대회 · 대결</h3>
       <p className="league-note">참가만 해도 일간 +30만콩 · 주간 +100만콩 · 월간 +300만콩을 즉시 받아요.</p>
-      <ContestSummary league={league} rank={rank}/>
+      <ContestSummary league={league} rank={rank} variant="tiles"/>
       <button data-tour-demo className="pair" onClick={openDuel}><b>친구와 대결하기</b>
         <span>{duel?.status === 'active' ? '진행 중' : duel?.status === 'waiting' ? '코드 확인' : '코드 입장 · 만들기'} ›</span>
       </button>

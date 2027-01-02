@@ -3,7 +3,6 @@ import { useState } from 'react'
 import { formatBean, formatCompactBean } from '../currency'
 import { formatSignedBean } from '../uiFormat'
 import { tiers, tierLabels, rate, timeLeft, useLeagueRead, type Board, type LeagueUI, type Standing } from '../leagueApi'
-import { Segments } from './Lobby'
 
 const scopes = ['all', 'contest', 'friends']
 const periods = ['today', 'month', 'all']
@@ -67,14 +66,53 @@ export function RankingTab({ league, openDuel }: { league: LeagueUI; openDuel: (
   const board = result?.data
   const mine = board?.me
   const active = duel && duel.status !== 'none' && duel.status !== 'finished'
+  const hasUnjoinedContest = !!contest?.tiers.some(track => !track.joined)
+  const periodLabels = scope === 1 ? tierLabels : ['오늘', '이번 달', '누적']
+  const periodSelected = scope === 1 ? tierIndex : period
+  const handlePeriodChange = scope === 1 ? changeTier : changePeriod
   return <>
     <div className="league-filters">
-      <div className={contest?.tiers.some(track => !track.joined) ? 'contest-dot' : ''}>
-        <Segments labels={['전체 순위', '대회', '친구']} selected={scope} change={select}/>
+      <div className="rank-scope-tabs" role="tablist" aria-label="순위 범위">
+        {['전체 순위', '대회', '친구'].map((label, i) => (
+          <button
+            key={label}
+            type="button"
+            role="tab"
+            aria-selected={scope === i}
+            className="rank-scope-btn"
+            onClick={() => select(i)}
+          >
+            <span>{label}</span>
+            {i === 1 && hasUnjoinedContest && <i className="rank-tab-dot" aria-hidden="true" />}
+          </button>
+        ))}
       </div>
-      {scope === 1 ? <Segments labels={tierLabels} selected={tierIndex} change={changeTier}/>
-        : <Segments labels={['오늘', '이번 달', '누적']} selected={period} change={changePeriod}/>}
-      <Segments labels={['수익률', '수익콩', '예측', '총자산']} selected={metric} change={changeMetric}/>
+      <div className="rank-period-seg" role="group" aria-label="집계 기간">
+        {periodLabels.map((label, i) => (
+          <button
+            key={label}
+            type="button"
+            aria-pressed={periodSelected === i}
+            className="rank-period-btn"
+            onClick={() => handlePeriodChange(i)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="rank-metric-row" role="group" aria-label="정렬 기준">
+        {['수익률', '수익콩', '예측', '총자산'].map((label, i) => (
+          <button
+            key={label}
+            type="button"
+            aria-pressed={metric === i}
+            className="rank-metric-btn"
+            onClick={() => changeMetric(i)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     </div>
     <section data-tour-id="contest" className="section-card league-summary">
       <div className="pair"><strong>{['야수 순위', tierLabels[tierIndex] + ' 야수왕 대회', '친구 대결'][scope]}</strong>
@@ -87,8 +125,13 @@ export function RankingTab({ league, openDuel }: { league: LeagueUI; openDuel: (
         ? '해당 기간에 방향 예측에 참여하면 순위에 올라요.'
         : '해당 기간에 거래하거나 포지션을 보유하면 순위에 올라요.'}</p>}
       {scope === 1 && contest && <>
-        <div className="contest-prizes">
-          {contest.rewards.map((beans, i) => <div key={i}><small>{i + 1}위</small>{formatBean(beans)}</div>)}
+        <div className="contest-prizes tabular">
+          {contest.rewards.map((beans, i) => (
+            <div key={i} className={`prize-slot prize-${i + 1}`}>
+              <span className="prize-rank-badge">{i + 1}위</span>
+              <strong className="prize-amount">{formatCompactBean(beans)}</strong>
+            </div>
+          ))}
         </div>
         <p>참가만 해도 <b>+{formatCompactBean(contest.joinReward)}</b>을 즉시 받아요. 참가 직후 자산 기준 수익률(0.00% 시작)로 공정하게 겨뤄요.</p>
         {contest.previousRank && <Metric label="지난 대회 · 보너스 지급 완료">{contest.previousRank}위</Metric>}
